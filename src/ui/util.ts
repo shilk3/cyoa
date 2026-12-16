@@ -69,3 +69,14 @@ export function rememberName(name: string): void {
     // Only a convenience.
   }
 }
+
+let lastLibraryRoute = '#/';
+
+/** The library page last shown (the main library or a folder), so "Back" returns there. */
+export function rememberLibraryRoute(hash: string): void {
+  lastLibraryRoute = hash || '#/';
+}
+
+export function libraryRoute(): string {
+  return lastLibraryRoute;
+}

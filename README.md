@@ -12,6 +12,7 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 - Import `.epub`, `.pagefork` (or older `.inkbook`), `.ink` or compiled ink `.json` files, either with the file picker or by dropping them on the page
 - Shows covers, reading progress and how many endings you've found
 - Each book has Read/Continue plus a ⋯ menu with Edit, Export, Lock and Delete
+- **Folders** (the + button → New folder): move books in with "Move to folder…" in a book's ⋯ menu. A folder can be **locked** (Face ID to open it or any book in it) and/or **hidden** (left out of the library until you enter the hidden-folders password in Settings, the cog). There's no way to recover that password; if it's forgotten, Settings offers to delete the hidden folders and their books. Hidden folders hide again whenever the app goes to the background.
 - **Face ID lock** for individual books: a locked book's cover and title are hidden, and it needs Face ID (or Touch ID, or the device passcode) to open, edit, export or delete. Books re-lock whenever the app goes to the background. This is a privacy lock, not encryption, so a lost passkey can never cost you a book: use *Set up Face ID again* on the lock screen.
 
 **Reader**

@@ -1,17 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { Book, Progress } from '../book/types';
-import { listBooks, deleteBook, getProgress, getSave, getPosition, putBook, listGames } from '../storage/db';
+import type { Book, Folder, Progress } from '../book/types';
+import { listBooks, deleteBook, getProgress, getSave, getPosition, putBook, listGames, listFolders, putFolder, deleteFolder } from '../storage/db';
 import type { OnlineGame } from '../book/types';
 import { isEpub } from '../book/types';
 import { playersFromStoryJson } from '../ink/multiplayer';
 import { useObjectUrl } from './hooks';
-import { navigate, pickFiles } from './util';
+import { navigate, pickFiles, rememberLibraryRoute } from './util';
 import { ToolButton } from './icons';
 import { DropPanel } from './DropPanel';
 import { ThemePicker } from './ThemePicker';
-import { useThemePref } from './theme';
 import { Icon, type IconName } from './icons';
 import { isUnlocked, lockAvailable, lockIsSetUp, onLockChange, setUpLock, unlockBook, verifyUser, LockError } from '../security/faceLock';
+import { hasPassword, isRevealed, onHiddenChange } from '../security/hiddenFolders';
+import { HiddenFoldersSettings, MoveDialog, PasswordDialog } from './FolderDialogs';
+import { LibraryButton } from './LibraryButton';
+import { LockScreen } from './LockGate';
 
 // Import/export code includes the ink compiler; load it only when needed.
 const ops = () => import('../book/ops');
@@ -24,8 +27,16 @@ interface Entry {
   percent: number | null; // e-books only
 }
 
-export function Library() {
+/**
+ * The library: folders and books. With `folderId`, the books in that folder. Locked folders need
+ * Face ID to open; hidden folders appear only after the hidden-folders password (settings panel).
+ */
+export function Library({ folderId }: { folderId?: string }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [moving, setMoving] = useState<Book | null>(null);
+  const [passwordFor, setPasswordFor] = useState<Folder | null>(null); // folder waiting to be hidden once a password is set
+  const [, setHiddenTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<Book | null>(null);
   const [games, setGames] = useState<OnlineGame[]>([]);
@@ -35,8 +46,14 @@ export function Library() {
   const [, setLockTick] = useState(0);
   useEffect(() => {
     void lockAvailable().then(setCanLock);
-    return onLockChange(() => setLockTick((t) => t + 1));
+    const offLock = onLockChange(() => setLockTick((t) => t + 1));
+    const offHidden = onHiddenChange(() => setHiddenTick((t) => t + 1));
+    return () => {
+      offLock();
+      offHidden();
+    };
   }, []);
+  useEffect(() => rememberLibraryRoute(window.location.hash), [folderId]);
 
   /** Runs `fn` after Face ID when the book is locked and not yet open in this session. */
   const guarded = (b: Book, fn: () => void | Promise<void>) => async () => {
@@ -63,11 +80,9 @@ export function Library() {
       setError(e instanceof LockError ? e.message : (e as Error).message);
     }
   };
-  const [themePref] = useThemePref();
-  const themeIcon = themePref === 'dark' ? 'moon' : themePref === 'light' ? 'sun' : 'system';
-
   const refresh = useCallback(async () => {
     setGames(await listGames());
+    setFolders(await listFolders());
     const books = await listBooks();
     setEntries(
       await Promise.all(
@@ -90,7 +105,8 @@ export function Library() {
     setError(null);
     for (const f of files) {
       try {
-        await (await ops()).importFile(f);
+        const b = await (await ops()).importFile(f);
+        if (folderId) await putBook({ ...b, folderId });
       } catch (e) {
         setError(`${f.name}: ${(e as Error).message}`);
       }
@@ -100,8 +116,103 @@ export function Library() {
 
   const onNew = async () => {
     const b = await (await ops()).createNewBook();
+    if (folderId) await putBook({ ...b, folderId });
     navigate(`#/write/${encodeURIComponent(b.id)}`);
   };
+
+  const newFolder = async (name?: string): Promise<Folder | null> => {
+    const n = (name ?? prompt('Folder name') ?? '').trim();
+    if (!n) return null;
+    const f: Folder = { id: crypto.randomUUID(), name: n.slice(0, 60), created: new Date().toISOString() };
+    await putFolder(f);
+    await refresh();
+    return f;
+  };
+
+  const moveBook = async (b: Book, target: string | null) => {
+    let id = target;
+    if (target?.startsWith('new:')) id = (await newFolder(target.slice(4)))?.id ?? null;
+    await putBook({ ...b, folderId: id ?? undefined });
+    setMoving(null);
+    await refresh();
+  };
+
+  /** Runs `fn` after Face ID when the folder is locked and not yet open in this session. */
+  const folderGuarded = (f: Folder, fn: () => void | Promise<void>) => async () => {
+    setError(null);
+    try {
+      if (f.locked && !isUnlocked(f.id)) await unlockBook(f.id);
+      await fn();
+    } catch (e) {
+      setError(e instanceof LockError ? e.message : (e as Error).message);
+    }
+  };
+
+  const toggleFolderLock = (f: Folder) => async () => {
+    setError(null);
+    try {
+      if (f.locked) await verifyUser();
+      else if (!lockIsSetUp()) await setUpLock();
+      await putFolder({ ...f, locked: !f.locked });
+      await refresh();
+    } catch (e) {
+      setError(e instanceof LockError ? e.message : (e as Error).message);
+    }
+  };
+
+  const toggleHidden = async (f: Folder) => {
+    if (f.hidden) {
+      await putFolder({ ...f, hidden: false });
+      await refresh();
+      return;
+    }
+    if (!(await hasPassword())) {
+      setPasswordFor(f); // set a password first, then hide
+      return;
+    }
+    await putFolder({ ...f, hidden: true });
+    if (folderId === f.id) navigate('#/');
+    await refresh();
+  };
+
+  const renameFolder = async (f: Folder) => {
+    const name = prompt('Folder name', f.name)?.trim();
+    if (!name) return;
+    await putFolder({ ...f, name: name.slice(0, 60) });
+    await refresh();
+  };
+
+  const removeFolder = async (f: Folder) => {
+    const count = (entries ?? []).filter((e) => e.book.folderId === f.id).length;
+    const msg = count
+      ? `Delete the folder “${f.name}”? Its ${count} book${count === 1 ? '' : 's'} will move back to the library${f.hidden ? ', where anyone can see them' : ''}.`
+      : `Delete the empty folder “${f.name}”?`;
+    if (!confirm(msg)) return;
+    await deleteFolder(f.id);
+    if (folderId === f.id) navigate('#/');
+    await refresh();
+  };
+
+  const visibleFolders = (folders ?? []).filter((f) => !f.hidden || isRevealed());
+  const folder = folderId ? (folders ?? []).find((f) => f.id === folderId) : undefined;
+  const folderIds = new Set((folders ?? []).map((f) => f.id));
+  const shown = (entries ?? []).filter((e) =>
+    folderId ? e.book.folderId === folderId : !e.book.folderId || !folderIds.has(e.book.folderId),
+  );
+  const countIn = (id: string) => (entries ?? []).filter((e) => e.book.folderId === id).length;
+
+  // A folder page: missing, hidden (until the password is entered) and locked folders all stop here.
+  if (folderId && folders !== null) {
+    if (!folder || (folder.hidden && !isRevealed())) {
+      return (
+        <div className="empty-state">
+          <p>That folder isn't here.</p>
+          <button className="btn" onClick={() => navigate('#/')}>Back to library</button>
+        </div>
+      );
+    }
+    if (folder.locked && !isUnlocked(folder.id)) return <LockScreen keys={[folder.id]} what="folder" />;
+  }
 
   const onDelete = async (b: Book) => {
     if (!confirm(`Delete “${b.manifest.title}” and your reading progress? This can't be undone.`)) return;
@@ -125,25 +236,62 @@ export function Library() {
     >
       <div className="top-bar">
         <header className="toolbar">
-          <h1 className="brand">Pagefork</h1>
+          {folder ? (
+            <>
+              <LibraryButton to="#/" />
+              <h1 className="toolbar-title">{folder.name}</h1>
+            </>
+          ) : (
+            <h1 className="brand">Pagefork</h1>
+          )}
           <div className="toolbar-actions">
             <ToolButton icon="import" label="Import…" onClick={async () => doImport(await pickFiles('', true))} />
-            <ToolButton icon={themeIcon} label="Theme" active={showTheme} onClick={() => setShowTheme(!showTheme)} />
-            <ToolButton icon="plus" label="New book" primary onClick={onNew} />
+            <ToolButton icon="settings" label="Settings" active={showTheme} onClick={() => setShowTheme(!showTheme)} />
+            {folder ? (
+              <ToolButton icon="plus" label="New book" primary onClick={onNew} />
+            ) : (
+              <CardMenu label="New" align="right" trigger={<><Icon name="plus" /><span className="tool-label">New</span></>} triggerClass="btn tool primary">
+                <MenuItem icon="edit" onClick={onNew}>New book</MenuItem>
+                <MenuItem icon="folder" onClick={() => void newFolder()}>New folder</MenuItem>
+              </CardMenu>
+            )}
           </div>
         </header>
         {showTheme && (
           <DropPanel onClose={() => setShowTheme(false)}>
             <ThemePicker />
+            <HiddenFoldersSettings onChanged={() => void refresh()} />
           </DropPanel>
         )}
       </div>
 
       <main className="shelf-wrap">
         {error && <p className="error-box">{error}</p>}
-        <OnlineGames games={games} />
+        {!folder && <OnlineGames games={games} />}
+        {!folder && visibleFolders.length > 0 && (
+          <ul className="shelf folder-shelf">
+            {visibleFolders.map((f) => (
+              <FolderCard
+                key={f.id}
+                folder={f}
+                count={countIn(f.id)}
+                canLock={canLock}
+                onOpen={folderGuarded(f, () => navigate(`#/folder/${encodeURIComponent(f.id)}`))}
+                onRename={folderGuarded(f, () => renameFolder(f))}
+                onToggleLock={toggleFolderLock(f)}
+                onToggleHidden={folderGuarded(f, () => toggleHidden(f))}
+                onDelete={folderGuarded(f, () => removeFolder(f))}
+              />
+            ))}
+          </ul>
+        )}
         {entries === null ? (
           <p className="loading">Loading…</p>
+        ) : folder && shown.length === 0 ? (
+          <div className="empty-state">
+            <h2>This folder is empty</h2>
+            <p>Move books here with “Move to folder…” in a book's ⋯ menu, or import or write one here.</p>
+          </div>
         ) : entries.length === 0 ? (
           <div className="empty-state">
             <h2>Your library is empty</h2>
@@ -152,7 +300,7 @@ export function Library() {
           </div>
         ) : (
           <ul className="shelf">
-            {entries.map((e) => (
+            {shown.map((e) => (
               <BookCard
                 key={e.book.id}
                 entry={e}
@@ -160,6 +308,7 @@ export function Library() {
                 guarded={(fn) => guarded(e.book, fn)}
                 onToggleLock={toggleLock(e.book)}
                 onExport={() => setExporting(e.book)}
+                onMove={() => setMoving(e.book)}
                 onDelete={() => onDelete(e.book)}
               />
             ))}
@@ -171,7 +320,70 @@ export function Library() {
           <ExportDialog book={exporting} onClose={() => setExporting(null)} />
         </Suspense>
       )}
+      {moving && <MoveDialog book={moving} folders={visibleFolders} onMove={(id) => void moveBook(moving, id)} onClose={() => setMoving(null)} />}
+      {passwordFor && (
+        <PasswordDialog
+          mode="set"
+          onClose={() => setPasswordFor(null)}
+          onDone={async () => {
+            const f = passwordFor;
+            setPasswordFor(null);
+            await putFolder({ ...f, hidden: true });
+            await refresh();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function FolderCard({
+  folder,
+  count,
+  canLock,
+  onOpen,
+  onRename,
+  onToggleLock,
+  onToggleHidden,
+  onDelete,
+}: {
+  folder: Folder;
+  count: number;
+  canLock: boolean;
+  onOpen: () => void;
+  onRename: () => void;
+  onToggleLock: () => void;
+  onToggleHidden: () => void;
+  onDelete: () => void;
+}) {
+  const locked = folder.locked && !isUnlocked(folder.id);
+  const name = locked ? 'Locked folder' : folder.name;
+  return (
+    <li className="card folder-card">
+      <button className="cover folder-cover" onClick={onOpen} aria-label={locked ? 'Open locked folder with Face ID' : `Open folder ${folder.name}`}>
+        <Icon name={locked ? 'lock' : 'folder'} />
+        {!locked && <span className="folder-count">{count} book{count === 1 ? '' : 's'}</span>}
+      </button>
+      <div className="card-body">
+        <h3>{name}</h3>
+        <p className="muted small">{[folder.locked && 'Locked', folder.hidden && 'Hidden'].filter(Boolean).join(' · ') || 'Folder'}</p>
+        <div className="card-actions">
+          <button className="btn small primary" onClick={onOpen}>Open</button>
+          <CardMenu label={`More actions for folder ${name}`}>
+            {!locked && <MenuItem icon="edit" onClick={onRename}>Rename</MenuItem>}
+            {canLock && (
+              <MenuItem icon={folder.locked ? 'unlock' : 'lock'} onClick={onToggleLock} label={folder.locked ? `Remove Face ID lock from folder ${name}` : `Lock folder ${name} with Face ID`}>
+                {folder.locked ? 'Remove lock' : 'Lock with Face ID'}
+              </MenuItem>
+            )}
+            <MenuItem icon={folder.hidden ? 'show' : 'hide'} onClick={onToggleHidden} label={folder.hidden ? `Stop hiding folder ${name}` : `Hide folder ${name}`}>
+              {folder.hidden ? 'Stop hiding' : 'Hide'}
+            </MenuItem>
+            <MenuItem icon="trash" danger onClick={onDelete} label={`Delete folder ${name}`}>Delete folder</MenuItem>
+          </CardMenu>
+        </div>
+      </div>
+    </li>
   );
 }
 
@@ -181,10 +393,11 @@ interface CardProps {
   guarded: (fn: () => void | Promise<void>) => () => Promise<void>;
   onToggleLock: () => void;
   onExport: () => void;
+  onMove: () => void;
   onDelete: () => void;
 }
 
-function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onDelete }: CardProps) {
+function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onMove, onDelete }: CardProps) {
   const { book, progress, started, percent } = entry;
   const readable = isEpub(book) || !!book.storyJson;
   const cover = useObjectUrl(book.cover);
@@ -260,6 +473,7 @@ function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onDelete }:
             )}
             {book.source != null && <MenuItem icon="edit" onClick={() => navigate(`#/write/${id}`)}>Edit</MenuItem>}
             <MenuItem icon="export" onClick={onExport}>Export</MenuItem>
+            <MenuItem icon="folder" onClick={onMove} label={`Move ${m.title} to a folder`}>Move to folder…</MenuItem>
             {canLock && (
               <MenuItem
                 icon={book.locked ? 'unlock' : 'lock'}
@@ -307,17 +521,42 @@ function OnlineGames({ games }: { games: OnlineGame[] }) {
 }
 
 /** "⋯" button that opens a small menu of less-used actions. Tapping an item or outside closes it. */
-function CardMenu({ label, children }: { label: string; children: ReactNode }) {
+function CardMenu({
+  label,
+  children,
+  trigger,
+  triggerClass = 'btn small card-more',
+  align = 'left',
+}: {
+  label: string;
+  children: ReactNode;
+  trigger?: ReactNode;
+  triggerClass?: string;
+  align?: 'left' | 'right';
+}) {
   const [open, setOpen] = useState(false);
+  const [flip, setFlip] = useState(false);
   return (
     <div className="card-menu">
-      <button className="btn small card-more" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="more" />
+      <button
+        className={triggerClass}
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          // Open leftwards when a left-aligned menu would run off the right edge (e.g. right-hand column on phones).
+          const r = e.currentTarget.getBoundingClientRect();
+          setFlip(r.left + 220 > window.innerWidth);
+          setOpen(!open);
+        }}
+      >
+        {trigger ?? <Icon name="more" />}
       </button>
       {open && (
         <>
           <div className="menu-backdrop" onClick={() => setOpen(false)} />
-          <div className="menu" role="menu" onClick={() => setOpen(false)}>
+          <div className={`menu ${align === 'right' || flip ? 'menu-right' : ''}`} role="menu" onClick={() => setOpen(false)}>
             {children}
           </div>
         </>

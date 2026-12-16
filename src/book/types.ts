@@ -37,6 +37,17 @@ export interface Book {
   assets: Asset[];
   /** Needs Face ID to open on this device. Not part of the book file, so exports never carry it. */
   locked?: boolean;
+  /** The library folder it's in on this device (none = the main library). Not exported. */
+  folderId?: string;
+}
+
+/** A library folder on this device. Locked folders need Face ID; hidden ones only show after the hidden-folders password. */
+export interface Folder {
+  id: string;
+  name: string;
+  locked?: boolean;
+  hidden?: boolean;
+  created: string;
 }
 
 /** A pass-and-play game on one device. */

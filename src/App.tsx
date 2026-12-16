@@ -70,5 +70,6 @@ export default function App() {
       </LockGate>
     );
   }
+  if (view === 'folder' && id) return <Library key={id} folderId={id} />;
   return <Library />;
 }
