@@ -534,3 +534,28 @@ a { color: var(--accent); }
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
 }
 .online-players .game-code { font-size: 1.3rem; }
+
+/* Folders */
+.folder-shelf { margin-bottom: 24px; }
+.folder-cover {
+  aspect-ratio: 3 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--btn);
+  color: var(--accent);
+}
+.folder-cover .icon { width: 44px; height: 44px; }
+.folder-count { font: 600 0.9rem var(--sans); color: var(--muted); }
+.menu.menu-right { left: auto; right: 0; }
+.toolbar .card-menu .btn.tool { display: inline-flex; align-items: center; gap: 6px; }
+.hidden-settings { flex-direction: column; align-items: flex-start !important; }
+.hidden-settings p { margin: 0; }
+.password-form { display: flex; flex-direction: column; gap: 6px; }
+.password-form .link { align-self: flex-start; margin-top: 8px; }
+.btn.danger-solid { background: var(--danger); color: #fff; border-color: var(--danger); }
+.btn.danger-solid:disabled { opacity: 0.45; }
+.modal .row { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.modal .btn.danger-solid { white-space: normal; text-align: center; }

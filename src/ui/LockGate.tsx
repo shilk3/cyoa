@@ -1,29 +1,38 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { getBook } from '../storage/db';
+import { getBook, getFolder } from '../storage/db';
 import { isUnlocked, onLockChange, unlockBook, setUpLock, markUnlocked, LockError } from '../security/faceLock';
 import { Icon } from './icons';
 import { navigate } from './util';
 
-/** Shows its children only when the book isn't locked, or has been unlocked with Face ID. */
+/**
+ * Shows its children only when the book (and the folder it's in) aren't locked, or have been
+ * unlocked with Face ID since the app was last in the background.
+ */
 export function LockGate({ bookId, children }: { bookId: string; children: ReactNode }) {
-  const [locked, setLocked] = useState<boolean | null>(null);
+  const [keys, setKeys] = useState<string[] | null>(null); // ids that must be unlocked
   const [, setTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    getBook(bookId).then((b) => !cancelled && setLocked(!!b?.locked));
+    (async () => {
+      const b = await getBook(bookId);
+      const folder = b?.folderId ? await getFolder(b.folderId) : undefined;
+      const need = [...(b?.locked ? [bookId] : []), ...(folder?.locked ? [folder.id] : [])];
+      if (!cancelled) setKeys(need);
+    })();
     return () => {
       cancelled = true;
     };
   }, [bookId]);
   useEffect(() => onLockChange(() => setTick((t) => t + 1)), []);
 
-  if (locked === null) return <div className="loading">Loading…</div>;
-  if (!locked || isUnlocked(bookId)) return <>{children}</>;
-  return <LockScreen bookId={bookId} />;
+  if (keys === null) return <div className="loading">Loading…</div>;
+  if (keys.every(isUnlocked)) return <>{children}</>;
+  return <LockScreen keys={keys} what="book" />;
 }
 
-function LockScreen({ bookId }: { bookId: string }) {
+/** One Face ID check unlocks everything in `keys` (e.g. a book and the locked folder it's in). */
+export function LockScreen({ keys, what }: { keys: string[]; what: 'book' | 'folder' }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -31,7 +40,8 @@ function LockScreen({ bookId }: { bookId: string }) {
     setBusy(true);
     setError(null);
     try {
-      await unlockBook(bookId);
+      await unlockBook(keys[0]);
+      keys.slice(1).forEach(markUnlocked);
     } catch (e) {
       setError(e instanceof LockError ? e.message : String(e));
     } finally {
@@ -45,7 +55,7 @@ function LockScreen({ bookId }: { bookId: string }) {
     setError(null);
     try {
       await setUpLock();
-      markUnlocked(bookId);
+      keys.forEach(markUnlocked);
     } catch (e) {
       setError(e instanceof LockError ? e.message : String(e));
     }
@@ -61,7 +71,7 @@ function LockScreen({ bookId }: { bookId: string }) {
       </header>
       <div className="lock-body">
         <span className="lock-badge"><Icon name="lock" /></span>
-        <h2>This book is locked</h2>
+        <h2>This {what} is locked</h2>
         <p className="muted">Use Face ID to open it.</p>
         <button className="btn primary big" onClick={unlock} disabled={busy}>
           {busy ? 'Waiting for Face ID…' : 'Unlock with Face ID'}

@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { Book, EpubPosition, OnlineGame, Progress, SaveGame } from '../book/types';
+import type { Book, EpubPosition, Folder, OnlineGame, Progress, SaveGame } from '../book/types';
 
 interface CyoaDB extends DBSchema {
   books: { key: string; value: Book };
@@ -7,12 +7,14 @@ interface CyoaDB extends DBSchema {
   progress: { key: string; value: Progress };
   positions: { key: string; value: EpubPosition };
   games: { key: string; value: OnlineGame };
+  folders: { key: string; value: Folder };
+  meta: { key: string; value: { key: string; value: unknown } };
 }
 
 let dbPromise: Promise<IDBPDatabase<CyoaDB>> | null = null;
 
 function db() {
-  dbPromise ??= openDB<CyoaDB>('cyoa-reader', 3, {
+  dbPromise ??= openDB<CyoaDB>('cyoa-reader', 4, {
     upgrade(d, oldVersion) {
       if (oldVersion < 1) {
         d.createObjectStore('books', { keyPath: 'id' });
@@ -22,6 +24,10 @@ function db() {
       }
       if (oldVersion < 2) d.createObjectStore('positions', { keyPath: 'bookId' });
       if (oldVersion < 3) d.createObjectStore('games', { keyPath: 'code' });
+      if (oldVersion < 4) {
+        d.createObjectStore('folders', { keyPath: 'id' });
+        d.createObjectStore('meta', { keyPath: 'key' });
+      }
     },
   });
   return dbPromise;
@@ -101,4 +107,46 @@ export async function putGame(game: OnlineGame): Promise<void> {
 
 export async function deleteGame(code: string): Promise<void> {
   await (await db()).delete('games', code);
+}
+
+export async function listFolders(): Promise<Folder[]> {
+  const folders = await (await db()).getAll('folders');
+  return folders.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function getFolder(id: string): Promise<Folder | undefined> {
+  return (await db()).get('folders', id);
+}
+
+export async function putFolder(folder: Folder): Promise<void> {
+  await (await db()).put('folders', folder);
+}
+
+/** Removes a folder; its books move back to the main library. */
+export async function deleteFolder(id: string): Promise<void> {
+  const d = await db();
+  const tx = d.transaction(['folders', 'books'], 'readwrite');
+  for (const b of await tx.objectStore('books').getAll()) {
+    if (b.folderId === id) await tx.objectStore('books').put({ ...b, folderId: undefined });
+  }
+  await tx.objectStore('folders').delete(id);
+  await tx.done;
+}
+
+/** Removes a folder and deletes every book in it, with their reading progress. */
+export async function deleteFolderAndBooks(id: string): Promise<void> {
+  for (const b of await listBooks()) if (b.folderId === id) await deleteBook(b.id);
+  await (await db()).delete('folders', id);
+}
+
+export async function getMeta<T>(key: string): Promise<T | undefined> {
+  return (await (await db()).get('meta', key))?.value as T | undefined;
+}
+
+export async function putMeta(key: string, value: unknown): Promise<void> {
+  await (await db()).put('meta', { key, value });
+}
+
+export async function deleteMeta(key: string): Promise<void> {
+  await (await db()).delete('meta', key);
 }
