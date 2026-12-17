@@ -3,6 +3,8 @@ import { Story } from 'inkjs';
 export interface Passage {
   text: string;
   tags: string[];
+  /** The story section (ink knot) the text came from, for reading progress. */
+  section?: string;
 }
 
 export interface Choice {
@@ -27,9 +29,16 @@ export class StoryEngine {
     const out: Passage[] = [];
     while (this.story.canContinue) {
       const text = this.story.Continue() ?? '';
-      out.push({ text: text.replace(/\n$/, ''), tags: this.story.currentTags ?? [] });
+      const ptr = this.story.state.previousPointer;
+      const path = ptr && !ptr.isNull ? ptr.path?.toString() : undefined;
+      out.push({ text: text.replace(/\n$/, ''), tags: this.story.currentTags ?? [], section: path?.split('.')[0] });
     }
     return out;
+  }
+
+  /** The story's sections (ink knots): the "pages" that reading progress counts. */
+  get sections(): string[] {
+    return [...this.story.mainContentContainer.namedContent.keys()].filter((k) => /^[A-Za-z_]\w*$/.test(k));
   }
 
   get choices(): Choice[] {

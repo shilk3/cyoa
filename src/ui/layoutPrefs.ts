@@ -3,17 +3,20 @@ import { useEffect, useState } from 'react';
 export type Spacing = 'compact' | 'normal' | 'relaxed';
 export type Margins = 'narrow' | 'normal' | 'wide';
 export type PageWidth = 'standard' | 'wide' | 'full';
+export type InkFlow = 'pages' | 'scroll';
 
 export interface LayoutPrefs {
   spacing: Spacing;
   margins: Margins;
   /** How wide the text column may grow on big screens (phones always use the full width). */
   width: PageWidth;
+  /** Choose-your-own-adventure books: turn pages sideways, or scroll one long page. */
+  inkFlow: InkFlow;
 }
 
 const KEY = 'inkbook:layout';
 const EVENT = 'inkbook:layoutchange';
-const DEFAULTS: LayoutPrefs = { spacing: 'normal', margins: 'normal', width: 'wide' };
+const DEFAULTS: LayoutPrefs = { spacing: 'normal', margins: 'normal', width: 'wide', inkFlow: 'pages' };
 
 /** Line height and gap between paragraphs for each spacing choice. */
 export const SPACING: Record<Spacing, { lineHeight: number; paragraphGap: string }> = {
@@ -35,6 +38,7 @@ export function getLayoutPrefs(): LayoutPrefs {
       spacing: v.spacing in SPACING ? v.spacing : DEFAULTS.spacing,
       margins: v.margins in MARGINS ? v.margins : DEFAULTS.margins,
       width: v.width in WIDTHS ? v.width : DEFAULTS.width,
+      inkFlow: v.inkFlow === 'scroll' ? 'scroll' : DEFAULTS.inkFlow,
     };
   } catch {
     return DEFAULTS;
