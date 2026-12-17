@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Book, Folder } from '../book/types';
 import {
   checkPassword,
@@ -12,19 +12,41 @@ import {
   setPassword,
 } from '../security/hiddenFolders';
 
-/**
- * Phones offer to save anything typed into a real password field, and that prompt keeps coming
- * back. This field is a plain text box drawn with dots instead (where the browser can do that), so
- * there's no password for the phone to offer to save. Browsers that can't draw the dots get a
- * normal password field.
- */
-const CAN_MASK = typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc');
+const DOT = '\u2022';
 
-function SecretInput({ value, onChange, autoFocus }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+/**
+ * Phones offer to save anything that looks like a password: a password field, or (on iPhone) a
+ * text field styled to show dots. So this box never holds the real password at all: it holds one
+ * dot per character, and the real characters are kept here. There's nothing for the phone to save.
+ */
+function SecretInput({
+  value,
+  onChange,
+  onEnter,
+  autoFocus,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onEnter?: () => void;
+  autoFocus?: boolean;
+  label: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const caret = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (caret.current !== null && ref.current && document.activeElement === ref.current) {
+      ref.current.setSelectionRange(caret.current, caret.current);
+      caret.current = null;
+    }
+  });
+
   return (
     <input
-      type={CAN_MASK ? 'text' : 'password'}
-      className={CAN_MASK ? 'secret-input' : undefined}
+      ref={ref}
+      type="text"
+      aria-label={label}
       autoComplete="off"
       autoCapitalize="off"
       autoCorrect="off"
@@ -32,9 +54,26 @@ function SecretInput({ value, onChange, autoFocus }: { value: string; onChange: 
       data-1p-ignore=""
       data-lpignore="true"
       data-bwignore=""
+      data-form-type="other"
       autoFocus={autoFocus}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
+      value={DOT.repeat(value.length)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && onEnter) {
+          e.preventDefault();
+          onEnter();
+        }
+      }}
+      onChange={(e) => {
+        // Work out what changed: the new characters are the ones that aren't dots, and they end at
+        // the caret. Whatever dots went missing were deleted just before them.
+        const shown = e.target.value;
+        const end = e.target.selectionStart ?? shown.length;
+        const added = [...shown].filter((c) => c !== DOT).join('');
+        const start = Math.max(0, end - added.length);
+        const removed = value.length - (shown.length - added.length);
+        caret.current = start + added.length;
+        onChange(value.slice(0, start) + added + value.slice(start + Math.max(0, removed)));
+      }}
     />
   );
 }
@@ -67,8 +106,9 @@ export function PasswordDialog({ mode, onDone, onClose }: { mode: 'set' | 'enter
   const [forgot, setForgot] = useState(false);
   const [confirmText, setConfirmText] = useState('');
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const ready = !busy && pw.length >= (mode === 'enter' ? 1 : MIN_PASSWORD_LENGTH);
+  const submit = async () => {
+    if (!ready) return;
     setError(null);
     setBusy(true);
     try {
@@ -135,7 +175,7 @@ export function PasswordDialog({ mode, onDone, onClose }: { mode: 'set' | 'enter
   const title = mode === 'set' ? 'Set a password for hidden folders' : mode === 'change' ? 'Change password' : 'Show hidden folders';
   return (
     <Modal title={title} onClose={onClose}>
-      <form className="password-form" onSubmit={submit}>
+      <div className="password-form">
         {mode === 'set' && (
           <p className="muted small">
             You'll need it to show hidden folders again. There's no way to recover it: if you forget it, the only option is to delete the hidden
@@ -145,22 +185,22 @@ export function PasswordDialog({ mode, onDone, onClose }: { mode: 'set' | 'enter
         {mode === 'change' && (
           <label className="field">
             <span>Current password</span>
-            <SecretInput value={current} onChange={setCurrent} />
+            <SecretInput label="Current password" value={current} onChange={setCurrent} onEnter={() => void submit()} />
           </label>
         )}
         <label className="field">
           <span>{mode === 'enter' ? 'Password' : 'New password'}</span>
-          <SecretInput autoFocus value={pw} onChange={setPw} />
+          <SecretInput label={mode === 'enter' ? 'Password' : 'New password'} autoFocus value={pw} onChange={setPw} onEnter={() => void submit()} />
         </label>
         {mode !== 'enter' && (
           <label className="field">
             <span>Type it again</span>
-            <SecretInput value={again} onChange={setAgain} />
+            <SecretInput label="Type it again" value={again} onChange={setAgain} onEnter={() => void submit()} />
           </label>
         )}
         {error && <p className="error-box">{error}</p>}
         <div className="row">
-          <button className="btn primary" type="submit" disabled={busy || pw.length < (mode === 'enter' ? 1 : MIN_PASSWORD_LENGTH)}>
+          <button className="btn primary" type="button" onClick={() => void submit()} disabled={!ready}>
             {busy ? 'Checking…' : mode === 'enter' ? 'Show' : 'Save password'}
           </button>
           <button className="btn" type="button" onClick={onClose}>Cancel</button>
@@ -168,7 +208,7 @@ export function PasswordDialog({ mode, onDone, onClose }: { mode: 'set' | 'enter
         {mode === 'enter' && (
           <button type="button" className="link small" onClick={() => setForgot(true)}>Forgot password?</button>
         )}
-      </form>
+      </div>
     </Modal>
   );
 }
