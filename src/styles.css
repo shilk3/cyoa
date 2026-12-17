@@ -554,6 +554,7 @@ a { color: var(--accent); }
 .hidden-settings { flex-direction: column; align-items: flex-start !important; }
 .hidden-settings p { margin: 0; }
 .password-form { display: flex; flex-direction: column; gap: 6px; }
+.secret-input { -webkit-text-security: disc; font-family: inherit; }
 .password-form .link { align-self: flex-start; margin-top: 8px; }
 .btn.danger-solid { background: var(--danger); color: #fff; border-color: var(--danger); }
 .btn.danger-solid:disabled { opacity: 0.45; }

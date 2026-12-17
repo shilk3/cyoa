@@ -12,6 +12,33 @@ import {
   setPassword,
 } from '../security/hiddenFolders';
 
+/**
+ * Phones offer to save anything typed into a real password field, and that prompt keeps coming
+ * back. This field is a plain text box drawn with dots instead (where the browser can do that), so
+ * there's no password for the phone to offer to save. Browsers that can't draw the dots get a
+ * normal password field.
+ */
+const CAN_MASK = typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc');
+
+function SecretInput({ value, onChange, autoFocus }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  return (
+    <input
+      type={CAN_MASK ? 'text' : 'password'}
+      className={CAN_MASK ? 'secret-input' : undefined}
+      autoComplete="off"
+      autoCapitalize="off"
+      autoCorrect="off"
+      spellCheck={false}
+      data-1p-ignore=""
+      data-lpignore="true"
+      data-bwignore=""
+      autoFocus={autoFocus}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -118,17 +145,17 @@ export function PasswordDialog({ mode, onDone, onClose }: { mode: 'set' | 'enter
         {mode === 'change' && (
           <label className="field">
             <span>Current password</span>
-            <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+            <SecretInput value={current} onChange={setCurrent} />
           </label>
         )}
         <label className="field">
           <span>{mode === 'enter' ? 'Password' : 'New password'}</span>
-          <input type="password" autoFocus autoComplete={mode === 'enter' ? 'current-password' : 'new-password'} value={pw} onChange={(e) => setPw(e.target.value)} />
+          <SecretInput autoFocus value={pw} onChange={setPw} />
         </label>
         {mode !== 'enter' && (
           <label className="field">
             <span>Type it again</span>
-            <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+            <SecretInput value={again} onChange={setAgain} />
           </label>
         )}
         {error && <p className="error-box">{error}</p>}
