@@ -195,7 +195,15 @@ export function HiddenFoldersSettings({ onChanged }: { onChanged: () => void }) 
       ) : revealed ? (
         <>
           <p className="muted small">Showing until you leave the app.</p>
-          <button className="btn" onClick={hideAgain}>Hide them again</button>
+          <button
+            className="btn"
+            onClick={() => {
+              hideAgain();
+              onChanged();
+            }}
+          >
+            Hide them again
+          </button>
           <button className="btn" onClick={() => setDialog('change')}>Change password</button>
         </>
       ) : (
