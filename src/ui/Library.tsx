@@ -260,7 +260,13 @@ export function Library({ folderId }: { folderId?: string }) {
         {showTheme && (
           <DropPanel onClose={() => setShowTheme(false)}>
             <ThemePicker />
-            <HiddenFoldersSettings onChanged={() => void refresh()} />
+            <HiddenFoldersSettings
+              onChanged={() => {
+                // Showing or re-hiding folders is the end of the job, so get the menu out of the way.
+                setShowTheme(false);
+                void refresh();
+              }}
+            />
           </DropPanel>
         )}
       </div>
