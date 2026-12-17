@@ -4,7 +4,7 @@ import { ReaderSession } from '../ink/session';
 import { StoryEngine } from '../ink/engine';
 import { nameVars, newSeed, partyInfo, whoChooses, type PartyInfo } from '../ink/multiplayer';
 import { PartySetup, type PartyChoice } from './PartySetup';
-import { getBook, getSave, listSaves, putSave, deleteSave, recordEnding } from '../storage/db';
+import { getBook, getSave, listSaves, putSave, deleteSave, recordEnding, recordSeen } from '../storage/db';
 import { useAssetUrls } from './hooks';
 import { StoryView } from './StoryView';
 import { navigate } from './util';
@@ -13,7 +13,8 @@ import { ToolButton } from './icons';
 import { DropPanel } from './DropPanel';
 import { ThemePicker } from './ThemePicker';
 import { layoutStyle, useLayoutPrefs } from './layoutPrefs';
-import { LayoutPicker } from './LayoutPicker';
+import { InkFlowPicker, LayoutPicker } from './LayoutPicker';
+import { Pager } from './Pager';
 import { useStoredNumber } from './hooks';
 
 const AUTO = 'auto';
@@ -145,7 +146,9 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
   const afterMove = async () => {
     rerender();
     await persist(slot);
-    const ending = sessionRef.current?.ending;
+    const s = sessionRef.current;
+    if (s && book) await recordSeen(book.id, s.seenSections, s.engine.sections);
+    const ending = s?.ending;
     if (ending && book) await recordEnding(book.id, ending);
   };
 
@@ -250,8 +253,23 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
 
   const turnHeader = s && info ? <TurnBanner session={s} info={info} party={mode === 'party' ? partyRef.current : null} /> : null;
 
+  const paged = layout.inkFlow === 'pages' && !!book.storyJson;
+  const story = s && (
+    <StoryView
+      transcript={s.transcript}
+      choices={s.choices}
+      ended={s.ended && !error}
+      ending={s.ending}
+      assetUrls={assetUrls}
+      onChoose={choose}
+      onRestart={restart}
+      choicesHeader={turnHeader}
+      autoScroll={!paged}
+    />
+  );
+
   return (
-    <div className="reader">
+    <div className={`reader ${paged ? 'paged' : ''}`}>
       <div className="top-bar">
         <header className="toolbar">
           <LibraryButton />
@@ -273,6 +291,7 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
         {panel === 'display' && (
           <DropPanel onClose={() => setPanel('none')}>
             <ThemePicker />
+            <InkFlowPicker />
             <LayoutPicker />
             <div className="setting-row">
               <span>Text size</span>
@@ -309,7 +328,7 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
         )}
       </div>
 
-      <main className="page" style={{ ['--story-scale' as string]: textSize / 100, ...layoutStyle(layout) }}>
+      <main className={`page ${paged ? 'paged-page' : ''}`} style={{ ['--story-scale' as string]: textSize / 100, ...layoutStyle(layout) }}>
         {!book.storyJson ? (
           <div className="empty-state">
             <p>This book doesn't compile yet, so there's nothing to read.</p>
@@ -319,18 +338,7 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
           <>
             <p className="page-title">{book.manifest.title}</p>
             {notice && <p className="notice">{notice}</p>}
-            {s && (
-              <StoryView
-                transcript={s.transcript}
-                choices={s.choices}
-                ended={s.ended && !error}
-                ending={s.ending}
-                assetUrls={assetUrls}
-                onChoose={choose}
-                onRestart={restart}
-                choicesHeader={turnHeader}
-              />
-            )}
+            {story && (paged ? <Pager anchorKey={s!.transcript.length}>{story}</Pager> : story)}
             {error && (
               <div className="error-box">
                 <p>{error}</p>

@@ -42,3 +42,16 @@ export function LayoutPicker() {
     </>
   );
 }
+
+/** Pages or scroll, for choose-your-own-adventure books (e-books have their own setting). */
+export function InkFlowPicker() {
+  const [prefs, update] = useLayoutPrefs();
+  return (
+    <Segmented
+      label="Layout"
+      value={prefs.inkFlow}
+      options={[['pages', 'Pages'], ['scroll', 'Scroll']]}
+      onChange={(inkFlow) => update({ inkFlow })}
+    />
+  );
+}

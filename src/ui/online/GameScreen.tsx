@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OnlineGame } from '../../book/types';
 import { ApiError, call, inviteLink, type GameState } from '../../online/api';
-import { deleteGame, getBook, getGame, putGame } from '../../storage/db';
+import { deleteGame, getBook, getGame, putGame, recordSeen } from '../../storage/db';
 import type { Asset } from '../../book/types';
 import { ReaderSession } from '../../ink/session';
 import { nameVars, seatingFor, whoChooses, type Turn } from '../../ink/multiplayer';
@@ -10,7 +10,8 @@ import { LibraryButton } from '../LibraryButton';
 import { ToolButton } from '../icons';
 import { DropPanel } from '../DropPanel';
 import { ThemePicker } from '../ThemePicker';
-import { LayoutPicker } from '../LayoutPicker';
+import { InkFlowPicker, LayoutPicker } from '../LayoutPicker';
+import { Pager } from '../Pager';
 import { layoutStyle, useLayoutPrefs } from '../layoutPrefs';
 import { useAssetUrls, useStoredNumber } from '../hooks';
 import { navigate } from '../util';
@@ -94,6 +95,13 @@ export function GameScreen({ code }: { code: string }) {
     s && st && !s.ended ? whoChooses(seatingFor(st.game.players, st.game.names.length), s.chooser, st.game.seed, s.turn) : null;
   const myTurn = !!turn && (turn.person === 'anyone' || turn.person === me);
 
+  // Online play counts towards the book's "% read" too (when this device has the book).
+  const movesSeen = st?.moves.length ?? 0;
+  useEffect(() => {
+    const sess = sessionRef.current;
+    if (sess && game) void getBook(game.bookId).then((b) => b && recordSeen(b.id, sess.seenSections, sess.engine.sections));
+  }, [movesSeen, game]);
+
   // Tell the player when it becomes their turn.
   useEffect(() => {
     if (!st || st.game.status !== 'playing') return;
@@ -157,6 +165,8 @@ export function GameScreen({ code }: { code: string }) {
     );
   }
 
+  const paged = layout.inkFlow === 'pages' && !!st && st.game.status !== 'lobby';
+  const wrapPages = (node: React.ReactNode) => (paged ? <Pager anchorKey={s?.transcript.length ?? 0}>{node}</Pager> : node);
   const roleName = (r: number) => st?.game.names[r - 1] ?? `Player ${r}`;
   const personName = (i: number) => st?.game.players[i]?.name ?? 'someone';
   const isHost = st?.game.host === game.playerId;
@@ -179,7 +189,7 @@ export function GameScreen({ code }: { code: string }) {
   );
 
   return (
-    <div className="reader">
+    <div className={`reader ${paged ? 'paged' : ''}`}>
       <div className="top-bar">
         <header className="toolbar">
           <LibraryButton />
@@ -208,6 +218,7 @@ export function GameScreen({ code }: { code: string }) {
         {panel === 'display' && (
           <DropPanel onClose={() => setPanel('none')}>
             <ThemePicker />
+            <InkFlowPicker />
             <LayoutPicker />
             <div className="setting-row">
               <span>Text size</span>
@@ -225,7 +236,7 @@ export function GameScreen({ code }: { code: string }) {
         </div>
       )}
 
-      <main className="page" style={{ ['--story-scale' as string]: textSize / 100, ...layoutStyle(layout) }}>
+      <main className={`page ${paged ? 'paged-page' : ''}`} style={{ ['--story-scale' as string]: textSize / 100, ...layoutStyle(layout) }}>
         {!st ? (
           <p className="loading">{error ?? 'Connecting to the game…'}</p>
         ) : st.game.status === 'lobby' ? (
@@ -239,7 +250,8 @@ export function GameScreen({ code }: { code: string }) {
             onShare={() => shareInvite(game.code, game.title)}
           />
         ) : (
-          s && (
+          s &&
+          wrapPages(
             <StoryView
               transcript={s.transcript}
               choices={s.choices}
@@ -248,6 +260,7 @@ export function GameScreen({ code }: { code: string }) {
               assetUrls={assetUrls}
               onChoose={choose}
               choicesDisabled={!myTurn || busy}
+              autoScroll={!paged}
               choicesHeader={
                 turn && (
                   <div className={`turn-banner ${myTurn ? 'mine' : ''}`} aria-live="polite">
@@ -281,7 +294,7 @@ export function GameScreen({ code }: { code: string }) {
                   </div>
                 )
               }
-            />
+            />,
           )
         )}
         {error && st && <p className="error-box">{error}</p>}

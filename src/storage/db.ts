@@ -77,6 +77,20 @@ export async function getProgress(bookId: string): Promise<Progress> {
   return (await (await db()).get('progress', bookId)) ?? { bookId, endings: [] };
 }
 
+/**
+ * Adds sections the reader has now seen. `all` is every section the book has now, so sections
+ * an author has since removed stop counting.
+ */
+export async function recordSeen(bookId: string, sections: Iterable<string>, all: string[]): Promise<Progress> {
+  const p = await getProgress(bookId);
+  const valid = new Set(all);
+  const seen = new Set((p.seen ?? []).filter((s) => valid.has(s)));
+  for (const s of sections) if (valid.has(s)) seen.add(s);
+  const next = { ...p, seen: [...seen], total: all.length };
+  await (await db()).put('progress', next);
+  return next;
+}
+
 export async function recordEnding(bookId: string, ending: string): Promise<Progress> {
   const p = await getProgress(bookId);
   if (!p.endings.includes(ending)) p.endings.push(ending);

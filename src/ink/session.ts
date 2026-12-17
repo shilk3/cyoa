@@ -19,6 +19,8 @@ export class ReaderSession {
   readonly engine: StoryEngine;
   transcript: TranscriptEntry[] = [];
   undoStack: UndoEntry[] = [];
+  /** Sections shown since this session object was created (merged into the book's reading progress). */
+  readonly seenSections = new Set<string>();
 
   /** `onStart` runs after each reset, before any text: e.g. to set the seed and character names. */
   private readonly onStart?: (engine: StoryEngine) => void;
@@ -105,6 +107,7 @@ export class ReaderSession {
 
   private advance(): void {
     const passages = this.engine.continue();
+    for (const p of passages) if (p.section) this.seenSections.add(p.section);
     this.transcript = [...this.transcript, ...passages.map((p) => ({ kind: 'text' as const, text: p.text, tags: p.tags }))];
   }
 }

@@ -454,8 +454,10 @@ function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onMove, onD
               : 'E-book · not started'
             : !book.storyJson
               ? 'Draft: has errors'
-              : started
-                ? 'In progress'
+              : started || (progress.seen?.length ?? 0) > 0 // also counts pass-and-play and online games
+                ? progress.total
+                  ? `${Math.min(100, Math.round(((progress.seen?.length ?? 0) / progress.total) * 100))}% read`
+                  : 'In progress'
                 : 'Not started'}
           {progress.endings.length > 0 && ` · ${progress.endings.length} ending${progress.endings.length === 1 ? '' : 's'} found`}
         </p>

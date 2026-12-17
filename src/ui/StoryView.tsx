@@ -17,6 +17,8 @@ interface Props {
   choicesDisabled?: boolean;
   /** Scrolls the newest content into view after each choice. */
   scrollContainer?: React.RefObject<HTMLElement | null>;
+  /** False when a Pager turns to the new text instead of scrolling. */
+  autoScroll?: boolean;
 }
 
 /** Index of the entry after the last `# clear` tag, so earlier text is hidden like a page turn. */
@@ -27,19 +29,20 @@ function pageStart(transcript: TranscriptEntry[]): number {
   return 0;
 }
 
-export function StoryView({ transcript, choices, ended, ending, assetUrls, onChoose, onRestart, choicesHeader, choicesDisabled, scrollContainer }: Props) {
+export function StoryView({ transcript, choices, ended, ending, assetUrls, onChoose, onRestart, choicesHeader, choicesDisabled, scrollContainer, autoScroll = true }: Props) {
   const lastChoiceRef = useRef<HTMLParagraphElement | null>(null);
   const start = pageStart(transcript);
   const visible = transcript.slice(start);
   const lastChoiceIdx = visible.map((e) => e.kind).lastIndexOf('choice');
 
   useEffect(() => {
+    if (!autoScroll) return;
     if (lastChoiceRef.current) {
       lastChoiceRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else {
       (scrollContainer?.current ?? window).scrollTo?.({ top: 0 });
     }
-  }, [transcript.length, scrollContainer]);
+  }, [transcript.length, scrollContainer, autoScroll]);
 
   return (
     <div className="story">

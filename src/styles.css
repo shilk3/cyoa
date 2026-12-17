@@ -559,3 +559,18 @@ a { color: var(--accent); }
 .btn.danger-solid:disabled { opacity: 0.45; }
 .modal .row { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .modal .btn.danger-solid { white-space: normal; text-align: center; }
+
+/* Paged reading for choose-your-own-adventure books: the story is laid out in columns, one
+   screenful at a time, and turned sideways. */
+.reader.paged { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+.reader.paged > .top-bar { flex-shrink: 0; }
+.page.paged-page { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; padding-top: 16px; padding-bottom: 0; }
+.pager { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pager-viewport { flex: 1; min-height: 0; overflow: hidden; position: relative; touch-action: pan-y; }
+.pager-content { column-fill: auto; transition: transform 0.28s ease; }
+.pager-content .story > *, .pager-content .passage p, .pager-content .choice, .pager-content .turn-banner, .pager-content .picked, .pager-content .the-end { break-inside: avoid; }
+.pager-content .story img { max-height: calc(var(--pager-h, 60vh) * 0.6); width: auto; }
+.pager-content .turn-banner { margin-bottom: 0.8em; }
+@media (prefers-reduced-motion: reduce) { .pager-content { transition: none; } }
+.pager-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); flex-shrink: 0; }
+.pager-footer .btn { font-size: 1.3rem; line-height: 1; padding: 6px 16px; }

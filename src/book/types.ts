@@ -83,6 +83,9 @@ export interface UndoEntry {
 export interface Progress {
   bookId: string;
   endings: string[]; // ending tag values discovered
+  /** Story sections seen across all read-throughs, and how many the book has: "% read". */
+  seen?: string[];
+  total?: number;
 }
 
 /** Reading position in a standard EPUB. */

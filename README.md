@@ -17,6 +17,8 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 
 **Reader**
 - Shows each passage with its choices; your place is saved automatically after every choice
+- Turn pages sideways like an e-reader (swipe, tap the edge, ‹ › or arrow keys), two pages side by side on big screens; choosing jumps to the page where the new text starts. Display → Layout switches to one scrolling page
+- The library shows **% read**: the share of the book's sections you've seen across all your read-throughs (pass-and-play and online games count too)
 - *Back* undoes your last choice, the way you'd keep a finger in the page of a paper gamebook
 - Named bookmarks
 - A stats panel showing the story's variables
