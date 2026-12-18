@@ -79,6 +79,7 @@ export function hideAgain(): void {
 /** Forgotten password: delete every hidden folder and the books in it, then clear the password. */
 export async function deleteHiddenFolders(): Promise<number> {
   const hidden = (await listFolders()).filter((f) => f.hidden);
+  // Deleting a hidden folder also deletes the folders inside it, so some may already be gone.
   for (const f of hidden) await deleteFolderAndBooks(f.id);
   await deleteMeta(KEY);
   revealed = false;

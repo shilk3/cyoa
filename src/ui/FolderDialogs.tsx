@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Book, Folder } from '../book/types';
+import type { Folder } from '../book/types';
+import { pathName } from '../book/folderTree';
 import {
   checkPassword,
   deleteHiddenFolders,
@@ -78,7 +79,7 @@ function SecretInput({
   );
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
@@ -264,30 +265,34 @@ export function HiddenFoldersSettings({ onChanged }: { onChanged: () => void }) 
 }
 
 /** Choose a folder for a book. */
+/** Where to move a book or folder: the library, any folder (shown with its path), or a new folder. */
 export function MoveDialog({
-  book,
+  title,
+  current,
   folders,
   onMove,
   onClose,
 }: {
-  book: Book;
+  title: string;
+  current: string | undefined; // the folder it's in now
   folders: Folder[];
   onMove: (folderId: string | null) => void;
   onClose: () => void;
 }) {
+  const options = folders.map((f) => ({ f, path: pathName(folders, f.id) })).sort((a, b) => a.path.localeCompare(b.path));
   return (
-    <Modal title={`Move “${book.manifest.title}”`} onClose={onClose}>
+    <Modal title={title} onClose={onClose}>
       <ul className="export-list">
         <li>
-          <button className="export-item" disabled={!book.folderId} onClick={() => onMove(null)}>
+          <button className="export-item" disabled={!current} onClick={() => onMove(null)}>
             <span className="export-label">Library</span>
             <span className="muted small">Not in a folder</span>
           </button>
         </li>
-        {folders.map((f) => (
+        {options.map(({ f, path }) => (
           <li key={f.id}>
-            <button className="export-item" disabled={book.folderId === f.id} onClick={() => onMove(f.id)}>
-              <span className="export-label">{f.name}</span>
+            <button className="export-item" disabled={current === f.id} onClick={() => onMove(f.id)}>
+              <span className="export-label">{path}</span>
               <span className="muted small">{[f.locked && 'Locked', f.hidden && 'Hidden'].filter(Boolean).join(' · ') || 'Folder'}</span>
             </button>
           </li>
@@ -301,7 +306,7 @@ export function MoveDialog({
             }}
           >
             <span className="export-label">New folder…</span>
-            <span className="muted small">Create a folder and move the book into it</span>
+            <span className="muted small">Create a folder here and move it in</span>
           </button>
         </li>
       </ul>

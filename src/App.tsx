@@ -8,6 +8,7 @@ import { LockGate } from './ui/LockGate';
 const Writer = lazy(() => import('./ui/Writer').then((m) => ({ default: m.Writer })));
 const GameScreen = lazy(() => import('./ui/online/GameScreen').then((m) => ({ default: m.GameScreen })));
 const HostSetup = lazy(() => import('./ui/online/HostSetup').then((m) => ({ default: m.HostSetup })));
+const ReadingLog = lazy(() => import('./ui/ReadingLog').then((m) => ({ default: m.ReadingLog })));
 const JoinScreen = lazy(() => import('./ui/online/JoinScreen').then((m) => ({ default: m.JoinScreen })));
 const loading = <div className="loading">Loading…</div>;
 
@@ -68,6 +69,13 @@ export default function App() {
           <Writer bookId={id} />
         </Suspense>
       </LockGate>
+    );
+  }
+  if (view === 'log') {
+    return (
+      <Suspense fallback={loading}>
+        <ReadingLog />
+      </Suspense>
     );
   }
   if (view === 'folder' && id) return <Library key={id} folderId={id} />;

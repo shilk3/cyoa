@@ -1,0 +1,168 @@
+/**
+ * The private reading log: what's been read, when, and what you thought of it. It lives on this
+ * device (IndexedDB) and, when connected, syncs to a file in your OneDrive (see onedrive.ts).
+ * Books opened in Pagefork are logged automatically; anything else can be added by hand.
+ */
+import { listLog, putLogEntries } from '../storage/db';
+import type { Book, LogEntry, ReadStatus } from '../book/types';
+
+const EVENT = 'pagefork:logchange'; // you changed the log (so it needs syncing)
+const REFRESH = 'pagefork:logrefresh'; // the log changed some other way (a sync brought changes in)
+
+export const STATUS_LABEL: Record<ReadStatus, string> = {
+  reading: 'Reading',
+  read: 'Read',
+  want: 'Want to read',
+  dnf: "Didn't finish",
+};
+
+export function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Any change to the log, for screens that show it. */
+export function onLogChange(cb: () => void): () => void {
+  window.addEventListener(EVENT, cb);
+  window.addEventListener(REFRESH, cb);
+  return () => {
+    window.removeEventListener(EVENT, cb);
+    window.removeEventListener(REFRESH, cb);
+  };
+}
+
+/** Only changes made on this device (what needs sending to OneDrive). */
+export function onLocalLogChange(cb: () => void): () => void {
+  window.addEventListener(EVENT, cb);
+  return () => window.removeEventListener(EVENT, cb);
+}
+
+/** Stores entries that came from elsewhere, as they are, without marking them as changed here. */
+export async function storeSynced(entries: LogEntry[]): Promise<void> {
+  await putLogEntries(entries);
+  window.dispatchEvent(new Event(REFRESH));
+}
+
+/** Saves entries (stamping them as changed now) and lets the app know, which also triggers a sync. */
+export async function saveEntries(entries: LogEntry[], { touch = true } = {}): Promise<void> {
+  const now = new Date().toISOString();
+  await putLogEntries(touch ? entries.map((e) => ({ ...e, updated: now })) : entries);
+  window.dispatchEvent(new Event(EVENT));
+}
+
+/** Live entries (not deleted). */
+export async function liveEntries(): Promise<LogEntry[]> {
+  return (await listLog()).filter((e) => !e.deleted);
+}
+
+export async function entryForBook(bookId: string): Promise<LogEntry | undefined> {
+  return (await liveEntries()).find((e) => e.bookId === bookId);
+}
+
+export function newEntry(partial: Partial<LogEntry> & { title: string }): LogEntry {
+  const now = new Date().toISOString();
+  return { id: crypto.randomUUID(), status: 'want', created: now, updated: now, ...partial };
+}
+
+/** A book was opened: log it as being read (started today) unless it's already logged as read. */
+export async function logOpened(book: Book): Promise<void> {
+  const existing = await entryForBook(book.id);
+  if (existing) {
+    if (existing.status === 'want') await saveEntries([{ ...existing, status: 'reading', started: existing.started ?? today() }]);
+    return;
+  }
+  await saveEntries([
+    newEntry({
+      title: book.manifest.title,
+      author: book.manifest.author || undefined,
+      status: 'reading',
+      started: today(),
+      bookId: book.id,
+    }),
+  ]);
+}
+
+/** A choose-your-own-adventure book reached an ending for the first time: count it as read. */
+export async function logFinished(book: Book): Promise<void> {
+  const existing = await entryForBook(book.id);
+  if (existing?.status === 'read') return;
+  const base = existing ?? newEntry({ title: book.manifest.title, author: book.manifest.author || undefined, bookId: book.id, started: today() });
+  await saveEntries([{ ...base, status: 'read', finished: base.finished ?? today() }]);
+}
+
+export async function deleteEntry(e: LogEntry): Promise<void> {
+  // Keep only what's needed to sync the deletion.
+  await saveEntries([{ id: e.id, title: '', status: e.status, created: e.created, updated: e.updated, deleted: true }]);
+}
+
+/** Combines two copies of the log: for each entry, the most recently changed copy wins. */
+export function mergeLogs(a: LogEntry[], b: LogEntry[]): LogEntry[] {
+  const out = new Map<string, LogEntry>();
+  for (const e of [...a, ...b]) {
+    const cur = out.get(e.id);
+    if (!cur || e.updated > cur.updated) out.set(e.id, e);
+  }
+  return [...out.values()];
+}
+
+const CSV_COLUMNS = ['Title', 'Author', 'Source', 'Status', 'Started', 'Finished', 'Rating', 'Tags', 'Notes'] as const;
+
+function csvCell(v: string | number | undefined): string {
+  const s = v === undefined ? '' : String(v);
+  // Quote everything that needs it, and stop spreadsheet apps treating text as a formula.
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return /[",\n\r]/.test(safe) || safe !== s ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** A spreadsheet-friendly copy of the log (opens in Excel). */
+export function toCsv(entries: LogEntry[]): string {
+  const rows = entries
+    .filter((e) => !e.deleted)
+    .sort((x, y) => (y.finished ?? y.started ?? y.created).localeCompare(x.finished ?? x.started ?? x.created))
+    .map((e) => [e.title, e.author, e.source, STATUS_LABEL[e.status], e.started, e.finished, e.rating, e.tags?.join('; '), e.notes].map(csvCell).join(','));
+  return '\ufeff' + [CSV_COLUMNS.join(','), ...rows].join('\r\n') + '\r\n';
+}
+
+/** Checks an entry read from a file, dropping anything that isn't the right shape. */
+export function cleanEntry(raw: unknown): LogEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const str = (k: string, max = 500) => (typeof r[k] === 'string' ? (r[k] as string).slice(0, max) : undefined);
+  const statuses: ReadStatus[] = ['want', 'reading', 'read', 'dnf'];
+  if (typeof r.id !== 'string' || typeof r.updated !== 'string') return null;
+  const status = statuses.includes(r.status as ReadStatus) ? (r.status as ReadStatus) : 'read';
+  const rating = typeof r.rating === 'number' && r.rating >= 1 && r.rating <= 5 ? Math.round(r.rating) : undefined;
+  const date = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(str(k) ?? '') ? str(k) : undefined);
+  return {
+    id: r.id.slice(0, 100),
+    title: str('title') ?? '',
+    author: str('author'),
+    source: str('source', 100),
+    status,
+    started: date('started'),
+    finished: date('finished'),
+    rating,
+    notes: str('notes', 10_000),
+    tags: Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === 'string').slice(0, 30).map((t) => t.slice(0, 50)) : undefined,
+    bookId: str('bookId', 100),
+    created: str('created', 40) ?? (r.updated as string),
+    updated: (r.updated as string).slice(0, 40),
+    deleted: r.deleted === true ? true : undefined,
+  };
+}
+
+/**
+ * Books whose log entries stay private: locked books, and books in locked or hidden folders.
+ * Their entries aren't sent to OneDrive, and only show in the log while they're unlocked/shown.
+ */
+export async function privateBooks(): Promise<Map<string, { hidden: boolean; locks: string[] }>> {
+  const [{ listBooks, listFolders }, { isHiddenIn, lockedIn }] = await Promise.all([import('../storage/db'), import('../book/folderTree')]);
+  const folders = await listFolders();
+  const out = new Map<string, { hidden: boolean; locks: string[] }>();
+  for (const b of await listBooks()) {
+    const hidden = isHiddenIn(folders, b.folderId);
+    const locks = [...lockedIn(folders, b.folderId), ...(b.locked ? [b.id] : [])];
+    if (hidden || locks.length) out.set(b.id, { hidden, locks });
+  }
+  return out;
+}

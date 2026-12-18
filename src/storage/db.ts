@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { Book, EpubPosition, Folder, OnlineGame, Progress, SaveGame } from '../book/types';
+import { descendants } from '../book/folderTree';
+import type { Book, EpubPosition, Folder, LogEntry, OnlineGame, Progress, SaveGame } from '../book/types';
 
 interface CyoaDB extends DBSchema {
   books: { key: string; value: Book };
@@ -9,12 +10,13 @@ interface CyoaDB extends DBSchema {
   games: { key: string; value: OnlineGame };
   folders: { key: string; value: Folder };
   meta: { key: string; value: { key: string; value: unknown } };
+  log: { key: string; value: LogEntry };
 }
 
 let dbPromise: Promise<IDBPDatabase<CyoaDB>> | null = null;
 
 function db() {
-  dbPromise ??= openDB<CyoaDB>('cyoa-reader', 4, {
+  dbPromise ??= openDB<CyoaDB>('cyoa-reader', 5, {
     upgrade(d, oldVersion) {
       if (oldVersion < 1) {
         d.createObjectStore('books', { keyPath: 'id' });
@@ -28,6 +30,7 @@ function db() {
         d.createObjectStore('folders', { keyPath: 'id' });
         d.createObjectStore('meta', { keyPath: 'key' });
       }
+      if (oldVersion < 5) d.createObjectStore('log', { keyPath: 'id' });
     },
   });
   return dbPromise;
@@ -136,21 +139,33 @@ export async function putFolder(folder: Folder): Promise<void> {
   await (await db()).put('folders', folder);
 }
 
-/** Removes a folder; its books move back to the main library. */
+/**
+ * Removes a folder. Its books and the folders inside it move up to where it was (the folder it
+ * sat in, or the main library).
+ */
 export async function deleteFolder(id: string): Promise<void> {
   const d = await db();
   const tx = d.transaction(['folders', 'books'], 'readwrite');
+  const folders = tx.objectStore('folders');
+  const gone = await folders.get(id);
+  const up = gone?.parentId && gone.parentId !== id && (await folders.get(gone.parentId)) ? gone.parentId : undefined;
   for (const b of await tx.objectStore('books').getAll()) {
-    if (b.folderId === id) await tx.objectStore('books').put({ ...b, folderId: undefined });
+    if (b.folderId === id) await tx.objectStore('books').put({ ...b, folderId: up });
   }
-  await tx.objectStore('folders').delete(id);
+  for (const f of await folders.getAll()) {
+    if (f.parentId === id) await folders.put({ ...f, parentId: up });
+  }
+  await folders.delete(id);
   await tx.done;
 }
 
-/** Removes a folder and deletes every book in it, with their reading progress. */
+/** Removes a folder, every folder inside it, and every book in them, with their reading progress. */
 export async function deleteFolderAndBooks(id: string): Promise<void> {
-  for (const b of await listBooks()) if (b.folderId === id) await deleteBook(b.id);
-  await (await db()).delete('folders', id);
+  const all = await listFolders();
+  const ids = new Set([id, ...descendants(all, id)]);
+  for (const b of await listBooks()) if (b.folderId && ids.has(b.folderId)) await deleteBook(b.id);
+  const d = await db();
+  for (const fid of ids) await d.delete('folders', fid);
 }
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
@@ -163,4 +178,15 @@ export async function putMeta(key: string, value: unknown): Promise<void> {
 
 export async function deleteMeta(key: string): Promise<void> {
   await (await db()).delete('meta', key);
+}
+
+/** Every reading-log entry, including deleted ones (tombstones). */
+export async function listLog(): Promise<LogEntry[]> {
+  return (await db()).getAll('log');
+}
+
+export async function putLogEntries(entries: LogEntry[]): Promise<void> {
+  const tx = (await db()).transaction('log', 'readwrite');
+  for (const e of entries) await tx.store.put(e);
+  await tx.done;
 }

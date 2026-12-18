@@ -57,6 +57,13 @@ export async function createNewBook(): Promise<Book> {
 
 /** Imports a .pagefork (or older .inkbook), .ink, compiled ink .json or standard .epub file into the library. */
 export async function importFile(file: File): Promise<Book> {
+  const book = await parseFile(file);
+  await putBook(book);
+  return book;
+}
+
+/** Reads a book file without saving it. */
+export async function parseFile(file: File): Promise<Book> {
   const name = file.name.toLowerCase();
   let book: Book;
   if (name.endsWith('.pagefork') || name.endsWith('.inkbook') || name.endsWith('.zip')) {
@@ -82,7 +89,6 @@ export async function importFile(file: File): Promise<Book> {
   } else {
     throw new InkbookError('Unsupported file. Import .epub, .pagefork, .ink or compiled ink .json files.');
   }
-  await putBook(book);
   return book;
 }
 

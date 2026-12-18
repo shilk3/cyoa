@@ -5,19 +5,24 @@ import type { OnlineGame } from '../book/types';
 import { isEpub } from '../book/types';
 import { playersFromStoryJson } from '../ink/multiplayer';
 import { useObjectUrl } from './hooks';
-import { navigate, pickFiles, rememberLibraryRoute } from './util';
+import { navigate, pickFiles, pickFolder, canPickFolder, rememberLibraryRoute } from './util';
+import { childrenOf, descendants, isHiddenIn, lockedIn, parentOf, pathName } from '../book/folderTree';
 import { ToolButton } from './icons';
 import { DropPanel } from './DropPanel';
 import { ThemePicker } from './ThemePicker';
 import { Icon, type IconName } from './icons';
-import { isUnlocked, lockAvailable, lockIsSetUp, onLockChange, setUpLock, unlockBook, verifyUser, LockError } from '../security/faceLock';
+import { isUnlocked, lockAvailable, lockIsSetUp, markUnlocked, onLockChange, setUpLock, unlockBook, verifyUser, LockError } from '../security/faceLock';
 import { hasPassword, isRevealed, onHiddenChange } from '../security/hiddenFolders';
 import { HiddenFoldersSettings, MoveDialog, PasswordDialog } from './FolderDialogs';
 import { LibraryButton } from './LibraryButton';
 import { LockScreen } from './LockGate';
+import { EntryDialog } from './ReadingLog';
+import { entryForBook, newEntry, today } from '../tracker/log';
+import type { LogEntry } from '../book/types';
 
 // Import/export code includes the ink compiler; load it only when needed.
 const ops = () => import('../book/ops');
+const folderImport = () => import('../book/folderImport');
 const ExportDialog = lazy(() => import('./ExportDialog').then((m) => ({ default: m.ExportDialog })));
 
 interface Entry {
@@ -35,10 +40,14 @@ export function Library({ folderId }: { folderId?: string }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [folders, setFolders] = useState<Folder[] | null>(null);
   const [moving, setMoving] = useState<Book | null>(null);
+  const [movingFolder, setMovingFolder] = useState<Folder | null>(null);
+  const [importing, setImporting] = useState<string | null>(null); // progress line while importing
+  const [notice, setNotice] = useState<string | null>(null); // what the last import did
   const [passwordFor, setPasswordFor] = useState<Folder | null>(null); // folder waiting to be hidden once a password is set
   const [, setHiddenTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<Book | null>(null);
+  const [logging, setLogging] = useState<{ entry: LogEntry; isNew: boolean } | null>(null);
   const [games, setGames] = useState<OnlineGame[]>([]);
   const [dragging, setDragging] = useState(false);
   const [showTheme, setShowTheme] = useState(false);
@@ -103,8 +112,17 @@ export function Library({ folderId }: { folderId?: string }) {
 
   const doImport = async (files: File[]) => {
     setError(null);
+    setNotice(null);
     for (const f of files) {
       try {
+        // A .zip is either one Pagefork book or a zipped folder of books (Files → Compress).
+        if (/\.zip$/i.test(f.name)) {
+          const items = await (await folderImport()).itemsFromZip(f);
+          if (items) {
+            await importTree(items);
+            continue;
+          }
+        }
         const b = await (await ops()).importFile(f);
         if (folderId) await putBook({ ...b, folderId });
       } catch (e) {
@@ -112,6 +130,31 @@ export function Library({ folderId }: { folderId?: string }) {
       }
     }
     await refresh();
+  };
+
+  /** Imports a picked or unzipped folder, subfolders and all, into the folder being viewed. */
+  const importTree = async (items: import('../book/folderImport').ImportItem[]) => {
+    const fi = await folderImport();
+    setImporting('Importing…');
+    try {
+      const summary = await fi.importItems(items, folderId, (done, total) => setImporting(`Importing ${done} of ${total} books…`));
+      setNotice(fi.describeSummary(summary));
+    } finally {
+      setImporting(null);
+      await refresh();
+    }
+  };
+
+  const onImportFolder = async () => {
+    const files = await pickFolder();
+    if (!files.length) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await importTree((await folderImport()).itemsFromFolderPick(files));
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
   const onNew = async () => {
@@ -123,7 +166,7 @@ export function Library({ folderId }: { folderId?: string }) {
   const newFolder = async (name?: string): Promise<Folder | null> => {
     const n = (name ?? prompt('Folder name') ?? '').trim();
     if (!n) return null;
-    const f: Folder = { id: crypto.randomUUID(), name: n.slice(0, 60), created: new Date().toISOString() };
+    const f: Folder = { id: crypto.randomUUID(), name: n.slice(0, 60), created: new Date().toISOString(), ...(folderId ? { parentId: folderId } : {}) };
     await putFolder(f);
     await refresh();
     return f;
@@ -137,11 +180,24 @@ export function Library({ folderId }: { folderId?: string }) {
     await refresh();
   };
 
-  /** Runs `fn` after Face ID when the folder is locked and not yet open in this session. */
+  const moveFolder = async (f: Folder, target: string | null) => {
+    let id = target;
+    if (target?.startsWith('new:')) id = (await newFolder(target.slice(4)))?.id ?? null;
+    if (id === f.id || (id && descendants(folders ?? [], f.id).has(id))) return; // can't go inside itself
+    await putFolder({ ...f, parentId: id ?? undefined });
+    setMovingFolder(null);
+    await refresh();
+  };
+
+  /** Runs `fn` after Face ID when the folder (or one it's in) is locked and not yet open in this session. */
   const folderGuarded = (f: Folder, fn: () => void | Promise<void>) => async () => {
     setError(null);
     try {
-      if (f.locked && !isUnlocked(f.id)) await unlockBook(f.id);
+      const need = lockedIn(folders ?? [], f.id).filter((k) => !isUnlocked(k));
+      if (need.length) {
+        await unlockBook(need[0]);
+        need.slice(1).forEach(markUnlocked);
+      }
       await fn();
     } catch (e) {
       setError(e instanceof LockError ? e.message : (e as Error).message);
@@ -171,7 +227,7 @@ export function Library({ folderId }: { folderId?: string }) {
       return;
     }
     await putFolder({ ...f, hidden: true });
-    if (folderId === f.id) navigate('#/');
+    if (folderId === f.id) navigate(upRoute);
     await refresh();
   };
 
@@ -184,26 +240,40 @@ export function Library({ folderId }: { folderId?: string }) {
 
   const removeFolder = async (f: Folder) => {
     const count = (entries ?? []).filter((e) => e.book.folderId === f.id).length;
-    const msg = count
-      ? `Delete the folder “${f.name}”? Its ${count} book${count === 1 ? '' : 's'} will move back to the library${f.hidden ? ', where anyone can see them' : ''}.`
+    const subs = childrenOf(folders ?? [], f.id).length;
+    const up = parentOf(folders ?? [], f);
+    const where = up ? `“${(folders ?? []).find((x) => x.id === up)?.name}”` : 'the library';
+    const what = [count && `${count} book${count === 1 ? '' : 's'}`, subs && `${subs} folder${subs === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+    const msg = what
+      ? `Delete the folder “${f.name}”? Its ${what} will move to ${where}${f.hidden ? ', where anyone can see them' : ''}.`
       : `Delete the empty folder “${f.name}”?`;
     if (!confirm(msg)) return;
     await deleteFolder(f.id);
-    if (folderId === f.id) navigate('#/');
+    if (folderId === f.id) navigate(upRoute);
     await refresh();
   };
 
-  const visibleFolders = (folders ?? []).filter((f) => !f.hidden || isRevealed());
-  const folder = folderId ? (folders ?? []).find((f) => f.id === folderId) : undefined;
-  const folderIds = new Set((folders ?? []).map((f) => f.id));
+  const allFolders = folders ?? [];
+  const folder = folderId ? allFolders.find((f) => f.id === folderId) : undefined;
+  const parentFolder = folder ? allFolders.find((f) => f.id === parentOf(allFolders, folder)) : undefined;
+  const upRoute = parentFolder ? `#/folder/${encodeURIComponent(parentFolder.id)}` : '#/';
+  // Folders shown here: the ones directly inside this folder (or top-level ones in the library).
+  const visibleFolders = childrenOf(allFolders, folder?.id).filter((f) => !f.hidden || isRevealed());
+  // Folders a book or folder can be moved into: everything not hidden away right now.
+  const movableTo = allFolders.filter((f) => isRevealed() || !isHiddenIn(allFolders, f.id));
+  const folderIds = new Set(allFolders.map((f) => f.id));
   const shown = (entries ?? []).filter((e) =>
     folderId ? e.book.folderId === folderId : !e.book.folderId || !folderIds.has(e.book.folderId),
   );
-  const countIn = (id: string) => (entries ?? []).filter((e) => e.book.folderId === id).length;
+  const countIn = (id: string) => ({
+    books: (entries ?? []).filter((e) => e.book.folderId === id).length,
+    folders: childrenOf(allFolders, id).filter((f) => !f.hidden || isRevealed()).length,
+  });
 
-  // A folder page: missing, hidden (until the password is entered) and locked folders all stop here.
+  // A folder page: missing, hidden (until the password is entered) and locked folders all stop here,
+  // including when it's a folder inside a hidden or locked one.
   if (folderId && folders !== null) {
-    if (!folder || (folder.hidden && !isRevealed())) {
+    if (!folder || (isHiddenIn(allFolders, folder.id) && !isRevealed())) {
       return (
         <div className="empty-state">
           <p>That folder isn't here.</p>
@@ -211,7 +281,8 @@ export function Library({ folderId }: { folderId?: string }) {
         </div>
       );
     }
-    if (folder.locked && !isUnlocked(folder.id)) return <LockScreen keys={[folder.id]} what="folder" />;
+    const locks = lockedIn(allFolders, folder.id);
+    if (!locks.every(isUnlocked)) return <LockScreen keys={locks.filter((k) => !isUnlocked(k))} what="folder" />;
   }
 
   const onDelete = async (b: Book) => {
@@ -238,23 +309,35 @@ export function Library({ folderId }: { folderId?: string }) {
         <header className="toolbar">
           {folder ? (
             <>
-              <LibraryButton to="#/" />
-              <h1 className="toolbar-title">{folder.name}</h1>
+              <LibraryButton to={upRoute} label={parentFolder ? parentFolder.name : undefined} />
+              <h1 className="toolbar-title" title={pathName(allFolders, folder.id)}>{folder.name}</h1>
             </>
           ) : (
             <h1 className="brand">Pagefork</h1>
           )}
           <div className="toolbar-actions">
-            <ToolButton icon="import" label="Import…" onClick={async () => doImport(await pickFiles('', true))} />
+            <CardMenu label="Import" align="right" trigger={<><Icon name="import" /><span className="tool-label">Import</span></>} triggerClass="btn tool">
+              <MenuItem icon="import" onClick={async () => doImport(await pickFiles('', true))} label="Import files">
+                <span className="menu-two-line">
+                  Import files…
+                  <small>Books, or a zipped folder of books</small>
+                </span>
+              </MenuItem>
+              {canPickFolder() && (
+                <MenuItem icon="folder" onClick={() => void onImportFolder()} label="Import a folder">
+                  <span className="menu-two-line">
+                    Import a folder…
+                    <small>Keeps its subfolders</small>
+                  </span>
+                </MenuItem>
+              )}
+            </CardMenu>
+            {!folder && <ToolButton icon="log" label="Reading log" onClick={() => navigate('#/log')} />}
             <ToolButton icon="settings" label="Settings" active={showTheme} onClick={() => setShowTheme(!showTheme)} />
-            {folder ? (
-              <ToolButton icon="plus" label="New book" primary onClick={onNew} />
-            ) : (
-              <CardMenu label="New" align="right" trigger={<><Icon name="plus" /><span className="tool-label">New</span></>} triggerClass="btn tool primary">
-                <MenuItem icon="edit" onClick={onNew}>New book</MenuItem>
-                <MenuItem icon="folder" onClick={() => void newFolder()}>New folder</MenuItem>
-              </CardMenu>
-            )}
+            <CardMenu label="New" align="right" trigger={<><Icon name="plus" /><span className="tool-label">New</span></>} triggerClass="btn tool primary">
+              <MenuItem icon="edit" onClick={onNew}>New book</MenuItem>
+              <MenuItem icon="folder" onClick={() => void newFolder()}>{folder ? 'New folder inside' : 'New folder'}</MenuItem>
+            </CardMenu>
           </div>
         </header>
         {showTheme && (
@@ -273,8 +356,14 @@ export function Library({ folderId }: { folderId?: string }) {
 
       <main className="shelf-wrap">
         {error && <p className="error-box">{error}</p>}
+        {importing && <p className="info-box" role="status">{importing}</p>}
+        {notice && !importing && (
+          <p className="info-box" role="status">
+            {notice} <button className="link small" onClick={() => setNotice(null)}>OK</button>
+          </p>
+        )}
         {!folder && <OnlineGames games={games} />}
-        {!folder && visibleFolders.length > 0 && (
+        {visibleFolders.length > 0 && (
           <ul className="shelf folder-shelf">
             {visibleFolders.map((f) => (
               <FolderCard
@@ -286,6 +375,7 @@ export function Library({ folderId }: { folderId?: string }) {
                 onRename={folderGuarded(f, () => renameFolder(f))}
                 onToggleLock={toggleFolderLock(f)}
                 onToggleHidden={folderGuarded(f, () => toggleHidden(f))}
+                onMove={folderGuarded(f, () => setMovingFolder(f))}
                 onDelete={folderGuarded(f, () => removeFolder(f))}
               />
             ))}
@@ -294,10 +384,12 @@ export function Library({ folderId }: { folderId?: string }) {
         {entries === null ? (
           <p className="loading">Loading…</p>
         ) : folder && shown.length === 0 ? (
-          <div className="empty-state">
-            <h2>This folder is empty</h2>
-            <p>Move books here with “Move to folder…” in a book's ⋯ menu, or import or write one here.</p>
-          </div>
+          visibleFolders.length === 0 && (
+            <div className="empty-state">
+              <h2>This folder is empty</h2>
+              <p>Move books here with “Move to folder…” in a book's ⋯ menu, or import or write one here.</p>
+            </div>
+          )
         ) : entries.length === 0 ? (
           <div className="empty-state">
             <h2>Your library is empty</h2>
@@ -315,18 +407,44 @@ export function Library({ folderId }: { folderId?: string }) {
                 onToggleLock={toggleLock(e.book)}
                 onExport={() => setExporting(e.book)}
                 onMove={() => setMoving(e.book)}
+                onLog={async () => {
+                  const found = await entryForBook(e.book.id);
+                  setLogging(
+                    found
+                      ? { entry: found, isNew: false }
+                      : { entry: newEntry({ title: e.book.manifest.title, author: e.book.manifest.author || undefined, bookId: e.book.id, status: 'read', finished: today() }), isNew: true },
+                  );
+                }}
                 onDelete={() => onDelete(e.book)}
               />
             ))}
           </ul>
         )}
       </main>
+      {logging && <EntryDialog entry={logging.entry} isNew={logging.isNew} onClose={() => setLogging(null)} />}
       {exporting && (
         <Suspense fallback={null}>
           <ExportDialog book={exporting} onClose={() => setExporting(null)} />
         </Suspense>
       )}
-      {moving && <MoveDialog book={moving} folders={visibleFolders} onMove={(id) => void moveBook(moving, id)} onClose={() => setMoving(null)} />}
+      {moving && (
+        <MoveDialog
+          title={`Move “${moving.manifest.title}”`}
+          current={moving.folderId && folderIds.has(moving.folderId) ? moving.folderId : undefined}
+          folders={movableTo}
+          onMove={(id) => void moveBook(moving, id)}
+          onClose={() => setMoving(null)}
+        />
+      )}
+      {movingFolder && (
+        <MoveDialog
+          title={`Move folder “${movingFolder.name}”`}
+          current={parentOf(allFolders, movingFolder)}
+          folders={movableTo.filter((f) => f.id !== movingFolder.id && !descendants(allFolders, movingFolder.id).has(f.id))}
+          onMove={(id) => void moveFolder(movingFolder, id)}
+          onClose={() => setMovingFolder(null)}
+        />
+      )}
       {passwordFor && (
         <PasswordDialog
           mode="set"
@@ -351,24 +469,32 @@ function FolderCard({
   onRename,
   onToggleLock,
   onToggleHidden,
+  onMove,
   onDelete,
 }: {
   folder: Folder;
-  count: number;
+  count: { books: number; folders: number };
   canLock: boolean;
   onOpen: () => void;
   onRename: () => void;
   onToggleLock: () => void;
   onToggleHidden: () => void;
+  onMove: () => void;
   onDelete: () => void;
 }) {
   const locked = folder.locked && !isUnlocked(folder.id);
+  const countText = [
+    `${count.books} book${count.books === 1 ? '' : 's'}`,
+    count.folders > 0 && `${count.folders} folder${count.folders === 1 ? '' : 's'}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const name = locked ? 'Locked folder' : folder.name;
   return (
     <li className="card folder-card">
       <button className="cover folder-cover" onClick={onOpen} aria-label={locked ? 'Open locked folder with Face ID' : `Open folder ${folder.name}`}>
         <Icon name={locked ? 'lock' : 'folder'} />
-        {!locked && <span className="folder-count">{count} book{count === 1 ? '' : 's'}</span>}
+        {!locked && <span className="folder-count">{countText}</span>}
       </button>
       <div className="card-body">
         <h3>{name}</h3>
@@ -377,6 +503,7 @@ function FolderCard({
           <button className="btn small primary" onClick={onOpen}>Open</button>
           <CardMenu label={`More actions for folder ${name}`}>
             {!locked && <MenuItem icon="edit" onClick={onRename}>Rename</MenuItem>}
+            <MenuItem icon="folder" onClick={onMove} label={`Move folder ${name}`}>Move to folder…</MenuItem>
             {canLock && (
               <MenuItem icon={folder.locked ? 'unlock' : 'lock'} onClick={onToggleLock} label={folder.locked ? `Remove Face ID lock from folder ${name}` : `Lock folder ${name} with Face ID`}>
                 {folder.locked ? 'Remove lock' : 'Lock with Face ID'}
@@ -400,10 +527,11 @@ interface CardProps {
   onToggleLock: () => void;
   onExport: () => void;
   onMove: () => void;
+  onLog: () => void;
   onDelete: () => void;
 }
 
-function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onMove, onDelete }: CardProps) {
+function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onMove, onLog, onDelete }: CardProps) {
   const { book, progress, started, percent } = entry;
   const readable = isEpub(book) || !!book.storyJson;
   const cover = useObjectUrl(book.cover);
@@ -482,6 +610,7 @@ function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onMove, onD
             {book.source != null && <MenuItem icon="edit" onClick={() => navigate(`#/write/${id}`)}>Edit</MenuItem>}
             <MenuItem icon="export" onClick={onExport}>Export</MenuItem>
             <MenuItem icon="folder" onClick={onMove} label={`Move ${m.title} to a folder`}>Move to folder…</MenuItem>
+            <MenuItem icon="log" onClick={onLog} label={`Reading log for ${m.title}`}>Reading log…</MenuItem>
             {canLock && (
               <MenuItem
                 icon={book.locked ? 'unlock' : 'lock'}
