@@ -10,10 +10,16 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 
 **Library**
 - Import `.epub`, `.pagefork` (or older `.inkbook`), `.ink` or compiled ink `.json` files, either with the file picker or by dropping them on the page
+- **Import a whole folder**, subfolders and all (Import → Import a folder…, on iPhone from iOS 18.4 and in desktop browsers). Each subfolder becomes a Pagefork folder. On any phone you can also compress a folder in Files (long-press → Compress) and import the `.zip` with Import files…. Importing the same folder again only adds books that aren't already there.
 - Shows covers, reading progress and how many endings you've found
 - Each book has Read/Continue plus a ⋯ menu with Edit, Export, Lock and Delete
-- **Folders** (the + button → New folder): move books in with "Move to folder…" in a book's ⋯ menu. A folder can be **locked** (Face ID to open it or any book in it) and/or **hidden** (left out of the library until you enter the hidden-folders password in Settings, the cog). There's no way to recover that password; if it's forgotten, Settings offers to delete the hidden folders and their books. Hidden folders hide again whenever the app goes to the background.
+- **Folders** (the + button → New folder), which can hold other folders: move books and folders with "Move to folder…" in their ⋯ menu. Locking or hiding a folder covers everything inside it. A folder can be **locked** (Face ID to open it or any book in it) and/or **hidden** (left out of the library until you enter the hidden-folders password in Settings, the cog). There's no way to recover that password; if it's forgotten, Settings offers to delete the hidden folders and their books. Hidden folders hide again whenever the app goes to the background.
 - **Face ID lock** for individual books: a locked book's cover and title are hidden, and it needs Face ID (or Touch ID, or the device passcode) to open, edit, export or delete. Books re-lock whenever the app goes to the background. This is a privacy lock, not encryption, so a lost passkey can never cost you a book: use *Set up Face ID again* on the lock screen.
+
+**Reading log** (the list button in the library)
+- A private record of what you've read: status (Reading, Read, Want to read, Didn't finish), dates, star rating, where it's from (e.g. Smashwords), tags and notes. Filter, search, and download it as a spreadsheet.
+- Books you open in Pagefork are added automatically as Reading; reaching an ending of a choose-your-own-adventure book marks it Read. Add anything read elsewhere by hand, or use "Reading log…" in a book's ⋯ menu.
+- **OneDrive sync** (cloud button): the log is saved to *OneDrive › Apps › Pagefork* as `reading-log.json` plus `reading-log.csv` for Excel, and kept the same on every device. Pagefork can only see its own app folder. Microsoft makes browser apps sign in again about once a day; until you tap Reconnect, changes stay safe on the device. Entries for locked books, and books in locked or hidden folders, stay on the device and aren't sent to OneDrive (and only show in the log while unlocked or shown).
 
 **Reader**
 - Shows each passage with its choices; your place is saved automatically after every choice
@@ -114,6 +120,15 @@ The app is published to GitHub Pages by `.github/workflows/deploy.yml` on every 
 3. Import books with **Import…**, which opens the Files app. Exports open the share sheet, where you can choose **Save to Files**.
 
 Books are stored on the device, so each phone or browser has its own library. Use `.pagefork` export and import to move books between devices.
+
+## Setting up OneDrive sync
+
+OneDrive sync needs a (free) Microsoft app registration so Microsoft knows Pagefork is allowed to ask for sign-in:
+
+1. Sign in to the [Microsoft Entra admin center](https://entra.microsoft.com) or [Azure portal](https://portal.azure.com) (needs an Azure account; the free one is enough).
+2. **App registrations → New registration**. Name: `Pagefork`. Supported account types: *Accounts in any organizational directory and personal Microsoft accounts*. Redirect URI: platform **Single-page application (SPA)**, URL `https://shilk3.github.io/cyoa/`.
+3. Under **API permissions**, add Microsoft Graph delegated permission `Files.ReadWrite.AppFolder` (plus `offline_access`, which is usually there already).
+4. Copy the **Application (client) ID**. Either paste it into Pagefork (Reading log → cloud button → App ID), or build it in by setting `VITE_ONEDRIVE_CLIENT_ID` for the build. It isn't a secret.
 
 ## Development
 

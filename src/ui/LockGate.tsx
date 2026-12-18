@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { getBook, getFolder } from '../storage/db';
+import { getBook, listFolders } from '../storage/db';
+import { lockedIn } from '../book/folderTree';
 import { isUnlocked, onLockChange, unlockBook, setUpLock, markUnlocked, LockError } from '../security/faceLock';
 import { Icon } from './icons';
 import { navigate } from './util';
 
 /**
- * Shows its children only when the book (and the folder it's in) aren't locked, or have been
+ * Shows its children only when the book (and the folders it's in) aren't locked, or have been
  * unlocked with Face ID since the app was last in the background.
  */
 export function LockGate({ bookId, children }: { bookId: string; children: ReactNode }) {
@@ -16,8 +17,8 @@ export function LockGate({ bookId, children }: { bookId: string; children: React
     let cancelled = false;
     (async () => {
       const b = await getBook(bookId);
-      const folder = b?.folderId ? await getFolder(b.folderId) : undefined;
-      const need = [...(b?.locked ? [bookId] : []), ...(folder?.locked ? [folder.id] : [])];
+      // The book, plus every locked folder it sits in (folders can be inside folders).
+      const need = [...lockedIn(await listFolders(), b?.folderId), ...(b?.locked ? [bookId] : [])];
       if (!cancelled) setKeys(need);
     })();
     return () => {

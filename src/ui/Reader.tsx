@@ -4,6 +4,7 @@ import { ReaderSession } from '../ink/session';
 import { StoryEngine } from '../ink/engine';
 import { nameVars, newSeed, partyInfo, whoChooses, type PartyInfo } from '../ink/multiplayer';
 import { PartySetup, type PartyChoice } from './PartySetup';
+import { logFinished, logOpened } from '../tracker/log';
 import { getBook, getSave, listSaves, putSave, deleteSave, recordEnding, recordSeen } from '../storage/db';
 import { useAssetUrls } from './hooks';
 import { StoryView } from './StoryView';
@@ -70,6 +71,7 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
       const b = await getBook(bookId);
       if (cancelled) return;
       setBook(b ?? null);
+      if (b) void logOpened(b); // reading log: started reading
       if (!b?.storyJson) return;
       const engine = new StoryEngine(b.storyJson);
       setInfo(partyInfo(engine.globalTags, engine.variables));
@@ -149,7 +151,10 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
     const s = sessionRef.current;
     if (s && book) await recordSeen(book.id, s.seenSections, s.engine.sections);
     const ending = s?.ending;
-    if (ending && book) await recordEnding(book.id, ending);
+    if (ending && book) {
+      await recordEnding(book.id, ending);
+      void logFinished(book); // reading log: reaching an ending counts as having read it
+    }
   };
 
   const choose = (i: number) => {

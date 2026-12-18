@@ -45,6 +45,8 @@ export interface Book {
 export interface Folder {
   id: string;
   name: string;
+  /** The folder this one sits in; none for top-level folders. */
+  parentId?: string;
   locked?: boolean;
   hidden?: boolean;
   created: string;
@@ -109,4 +111,28 @@ export interface OnlineGame {
   /** Last known state from the server, so the game shows straight away (and offline). */
   state: import('../online/api').GameState | null;
   updated: string;
+}
+
+export type ReadStatus = 'want' | 'reading' | 'read' | 'dnf';
+
+/**
+ * One book in the private reading log. It may be a book in the library (`bookId`) or any book
+ * read elsewhere. Dates are YYYY-MM-DD. Deleted entries stay as tombstones (`deleted`) so a
+ * deletion syncs to other devices instead of the entry coming back.
+ */
+export interface LogEntry {
+  id: string;
+  title: string;
+  author?: string;
+  source?: string; // where it's from, e.g. Smashwords
+  status: ReadStatus;
+  started?: string;
+  finished?: string;
+  rating?: number; // 1–5
+  notes?: string;
+  tags?: string[];
+  bookId?: string;
+  created: string;
+  updated: string; // ISO time; the newer copy wins when syncing
+  deleted?: boolean;
 }

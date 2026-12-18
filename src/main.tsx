@@ -3,14 +3,24 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import App from './App';
 import { applyTheme } from './ui/theme';
+import { completeSignIn } from './tracker/onedrive';
+import { startSync } from './tracker/sync';
 
 applyTheme();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// Coming back from Microsoft's sign-in page: finish that (and tidy the address) before the app
+// reads the address.
+void completeSignIn()
+  .catch((e: Error) => e.message) // never let a sign-in problem stop the app opening
+  .then((problem) => {
+  if (problem) sessionStorage.setItem('pagefork:onedrive-problem', problem);
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  startSync();
+});
 
 // Register the offline service worker in production builds only (it would cache stale dev modules).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

@@ -53,6 +53,25 @@ export function pickFiles(accept: string, multiple = false): Promise<File[]> {
   });
 }
 
+/** Whether this browser can pick a whole folder (iPhone from iOS 18.4, and desktop browsers). */
+export function canPickFolder(): boolean {
+  if (typeof document === 'undefined') return false;
+  return 'webkitdirectory' in document.createElement('input');
+}
+
+/** Picks a folder; resolves to every file in it and its subfolders (with webkitRelativePath set). */
+export function pickFolder(): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
+    input.multiple = true;
+    input.onchange = () => resolve(Array.from(input.files ?? []));
+    input.addEventListener('cancel', () => resolve([]));
+    input.click();
+  });
+}
+
 /** The name this person last used in an online game, remembered on this device. */
 export function rememberedName(): string {
   try {
