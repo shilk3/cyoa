@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Book, Folder, Progress } from '../book/types';
 import { listBooks, deleteBook, getProgress, getSave, getPosition, putBook, listGames, listFolders, putFolder, deleteFolder } from '../storage/db';
 import type { OnlineGame } from '../book/types';
@@ -23,6 +23,14 @@ import type { LogEntry } from '../book/types';
 // Import/export code includes the ink compiler; load it only when needed.
 const ops = () => import('../book/ops');
 const folderImport = () => import('../book/folderImport');
+
+/**
+ * What Import files… offers. iPhone only knows .epub and .zip by name, so .pagefork and .ink
+ * files would be greyed out; "application/octet-stream" (any file) keeps them pickable, and
+ * because no image or video types are listed, iPhone skips the Photo Library / Take Photo menu
+ * and opens Files straight away.
+ */
+const BOOK_TYPES = '.epub,.pagefork,.inkbook,.ink,.json,.zip,application/epub+zip,application/zip,application/json,text/plain,application/octet-stream';
 const OneDriveImport = lazy(() => import('./OneDriveImport').then((m) => ({ default: m.OneDriveImport })));
 const ExportDialog = lazy(() => import('./ExportDialog').then((m) => ({ default: m.ExportDialog })));
 
@@ -333,7 +341,7 @@ export function Library({ folderId }: { folderId?: string }) {
           )}
           <div className="toolbar-actions">
             <CardMenu label="Import" align="right" trigger={<><Icon name="import" /><span className="tool-label">Import</span></>} triggerClass="btn tool">
-              <MenuItem icon="import" onClick={async () => doImport(await pickFiles('', true))} label="Import files">
+              <MenuItem icon="import" onClick={async () => doImport(await pickFiles(BOOK_TYPES, true))} label="Import files">
                 <span className="menu-two-line">
                   Import files…
                   <small>Books, or a zipped folder of books</small>
@@ -700,6 +708,20 @@ function CardMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [flip, setFlip] = useState(false);
+  const [shift, setShift] = useState(0);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // Once open, nudge the menu sideways so no part of it is off the screen.
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) return setShift(0);
+    const r = menuRef.current.getBoundingClientRect();
+    const gap = 8;
+    const left = r.left - shift;
+    const right = r.right - shift;
+    let dx = 0;
+    if (right > window.innerWidth - gap) dx = window.innerWidth - gap - right;
+    if (left + dx < gap) dx = gap - left;
+    if (dx !== shift) setShift(dx);
+  }, [open, flip, shift]);
   return (
     <div className="card-menu">
       <button
@@ -720,7 +742,13 @@ function CardMenu({
       {open && (
         <>
           <div className="menu-backdrop" onClick={() => setOpen(false)} />
-          <div className={`menu ${align === 'right' || flip ? 'menu-right' : ''}`} role="menu" onClick={() => setOpen(false)}>
+          <div
+            ref={menuRef}
+            className={`menu ${align === 'right' || flip ? 'menu-right' : ''}`}
+            style={shift ? { transform: `translateX(${shift}px)` } : undefined}
+            role="menu"
+            onClick={() => setOpen(false)}
+          >
             {children}
           </div>
         </>

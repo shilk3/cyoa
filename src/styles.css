@@ -550,6 +550,8 @@ a { color: var(--accent); }
 .folder-cover .icon { width: 44px; height: 44px; }
 .folder-count { font: 600 0.9rem var(--sans); color: var(--muted); }
 .menu.menu-right { left: auto; right: 0; }
+.menu { max-width: calc(100vw - 16px); }
+.menu-two-line small { white-space: normal; }
 .toolbar .card-menu .btn.tool { display: inline-flex; align-items: center; gap: 6px; }
 .hidden-settings { flex-direction: column; align-items: flex-start !important; }
 .hidden-settings p { margin: 0; }
