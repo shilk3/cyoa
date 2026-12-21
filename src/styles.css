@@ -608,3 +608,21 @@ a { color: var(--accent); }
 .onedrive-panel h2 { font-size: 1.05rem; margin: 0 0 6px; }
 .onedrive-panel .row { gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .info-box .btn { margin-left: 4px; }
+
+/* Import from OneDrive */
+.drive-path { margin: 10px 0 6px; font-size: 0.95rem; overflow-wrap: anywhere; }
+.drive-path .link { font: inherit; }
+.drive-import { width: 100%; margin: 6px 0; white-space: normal; }
+.drive-item { display: flex !important; align-items: center; gap: 10px; flex-direction: row !important; }
+.drive-item .export-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.drive-item .icon { color: var(--muted); flex: none; }
+.drive-list { max-height: 55vh; overflow: auto; }
+
+/* Import from OneDrive */
+.drive-path { margin: 10px 0 6px; font-size: 0.95rem; overflow-wrap: anywhere; }
+.drive-path .link { font: inherit; }
+.drive-import { width: 100%; margin: 6px 0; white-space: normal; }
+.drive-item { display: flex !important; align-items: center; gap: 10px; flex-direction: row !important; }
+.drive-item .export-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.drive-item .icon { color: var(--muted); flex: none; }
+.drive-list { max-height: 55vh; overflow: auto; }

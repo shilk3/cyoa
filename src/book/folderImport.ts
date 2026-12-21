@@ -25,7 +25,7 @@ export interface ImportSummary {
   failed: { name: string; error: string }[];
 }
 
-const BOOK_FILE = /\.(epub|pagefork|inkbook|ink)$/i;
+export const BOOK_FILE = /\.(epub|pagefork|inkbook|ink)$/i;
 const JUNK = (segment: string) => segment.startsWith('.') || segment === '__MACOSX' || segment === 'Thumbs.db';
 
 /** Splits "a/b/c.epub" into folders and a file name, dropping empty parts. */

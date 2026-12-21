@@ -11,9 +11,14 @@ applyTheme();
 // Coming back from Microsoft's sign-in page: finish that (and tidy the address) before the app
 // reads the address.
 void completeSignIn()
-  .catch((e: Error) => e.message) // never let a sign-in problem stop the app opening
-  .then((problem) => {
-  if (problem) sessionStorage.setItem('pagefork:onedrive-problem', problem);
+  .catch((e: Error) => ({ problem: e.message, after: undefined })) // never let a sign-in problem stop the app opening
+  .then(({ problem, after }) => {
+  try {
+    if (problem) sessionStorage.setItem('pagefork:onedrive-problem', problem);
+    if (after) sessionStorage.setItem('pagefork:after-signin', after);
+  } catch {
+    /* private browsing */
+  }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />
