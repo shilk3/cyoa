@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LogEntry, ReadStatus } from '../book/types';
 import { deleteEntry, liveEntries, newEntry, onLogChange, privateBooks, saveEntries, STATUS_LABEL, toCsv, today } from '../tracker/log';
-import { clientId, disconnect, isConnected, setClientId, signIn } from '../tracker/onedrive';
+import { clientId, disconnect, enableSync, isConnected, isSignedIn, setClientId, signIn } from '../tracker/onedrive';
 import { onSyncState, syncNow, syncState, type SyncState } from '../tracker/sync';
 import { isUnlocked } from '../security/faceLock';
 import { isRevealed, onHiddenChange } from '../security/hiddenFolders';
@@ -365,7 +365,13 @@ function OneDrivePanel({ state }: { state: SyncState }) {
     setError(null);
     try {
       if (!builtIn || id !== clientId()) setClientId(id);
-      await signIn();
+      if (isSignedIn()) {
+        // Already signed in (for importing from OneDrive): just switch syncing on.
+        enableSync();
+        await syncNow();
+      } else {
+        await signIn({ sync: true });
+      }
     } catch (e) {
       setError((e as Error).message);
     }

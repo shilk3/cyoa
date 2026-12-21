@@ -23,6 +23,7 @@ import type { LogEntry } from '../book/types';
 // Import/export code includes the ink compiler; load it only when needed.
 const ops = () => import('../book/ops');
 const folderImport = () => import('../book/folderImport');
+const OneDriveImport = lazy(() => import('./OneDriveImport').then((m) => ({ default: m.OneDriveImport })));
 const ExportDialog = lazy(() => import('./ExportDialog').then((m) => ({ default: m.ExportDialog })));
 
 interface Entry {
@@ -43,6 +44,21 @@ export function Library({ folderId }: { folderId?: string }) {
   const [movingFolder, setMovingFolder] = useState<Folder | null>(null);
   const [importing, setImporting] = useState<string | null>(null); // progress line while importing
   const [notice, setNotice] = useState<string | null>(null); // what the last import did
+  // Back from Microsoft's sign-in to import from OneDrive: carry straight on.
+  const [fromOneDrive, setFromOneDrive] = useState(() => {
+    try {
+      return sessionStorage.getItem('pagefork:after-signin') === 'onedrive-import';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem('pagefork:after-signin');
+    } catch {
+      /* private browsing */
+    }
+  }, []);
   const [passwordFor, setPasswordFor] = useState<Folder | null>(null); // folder waiting to be hidden once a password is set
   const [, setHiddenTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -331,6 +347,12 @@ export function Library({ folderId }: { folderId?: string }) {
                   </span>
                 </MenuItem>
               )}
+              <MenuItem icon="cloud" onClick={() => setFromOneDrive(true)} label="Import from OneDrive">
+                <span className="menu-two-line">
+                  From OneDrive…
+                  <small>A folder with its subfolders, or single books</small>
+                </span>
+              </MenuItem>
             </CardMenu>
             {!folder && <ToolButton icon="log" label="Reading log" onClick={() => navigate('#/log')} />}
             <ToolButton icon="settings" label="Settings" active={showTheme} onClick={() => setShowTheme(!showTheme)} />
@@ -421,6 +443,11 @@ export function Library({ folderId }: { folderId?: string }) {
           </ul>
         )}
       </main>
+      {fromOneDrive && (
+        <Suspense fallback={null}>
+          <OneDriveImport onImport={importTree} onClose={() => setFromOneDrive(false)} />
+        </Suspense>
+      )}
       {logging && <EntryDialog entry={logging.entry} isNew={logging.isNew} onClose={() => setLogging(null)} />}
       {exporting && (
         <Suspense fallback={null}>

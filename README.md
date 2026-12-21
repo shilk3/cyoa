@@ -11,6 +11,7 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 **Library**
 - Import `.epub`, `.pagefork` (or older `.inkbook`), `.ink` or compiled ink `.json` files, either with the file picker or by dropping them on the page
 - **Import a whole folder**, subfolders and all (Import → Import a folder…, on iPhone from iOS 18.4 and in desktop browsers). Each subfolder becomes a Pagefork folder. On any phone you can also compress a folder in Files (long-press → Compress) and import the `.zip` with Import files…. Importing the same folder again only adds books that aren't already there.
+- **Import from OneDrive** (Import → From OneDrive…): browse your OneDrive inside Pagefork and import a folder with its subfolders, or single books. (iPhone's own folder picker greys out OneDrive, Tresorit and other storage apps, so they can't be used with Import a folder…. For those, copy the folder to On My iPhone in Files first, or pick the book files themselves with Import files….) This asks Microsoft for read access to your OneDrive files the first time; it never changes anything outside Pagefork's own folder.
 - Shows covers, reading progress and how many endings you've found
 - Each book has Read/Continue plus a ⋯ menu with Edit, Export, Lock and Delete
 - **Folders** (the + button → New folder), which can hold other folders: move books and folders with "Move to folder…" in their ⋯ menu. Locking or hiding a folder covers everything inside it. A folder can be **locked** (Face ID to open it or any book in it) and/or **hidden** (left out of the library until you enter the hidden-folders password in Settings, the cog). There's no way to recover that password; if it's forgotten, Settings offers to delete the hidden folders and their books. Hidden folders hide again whenever the app goes to the background.
@@ -127,8 +128,8 @@ OneDrive sync needs a (free) Microsoft app registration so Microsoft knows Pagef
 
 1. Sign in to the [Microsoft Entra admin center](https://entra.microsoft.com) or [Azure portal](https://portal.azure.com) (needs an Azure account; the free one is enough).
 2. **App registrations → New registration**. Name: `Pagefork`. Supported account types: *Accounts in any organizational directory and personal Microsoft accounts*. Redirect URI: platform **Single-page application (SPA)**, URL `https://shilk3.github.io/cyoa/`.
-3. Under **API permissions**, add Microsoft Graph delegated permission `Files.ReadWrite.AppFolder` (plus `offline_access`, which is usually there already).
-4. Copy the **Application (client) ID**. Either paste it into Pagefork (Reading log → cloud button → App ID), or build it in by setting `VITE_ONEDRIVE_CLIENT_ID` for the build. It isn't a secret.
+3. Under **API permissions**, add Microsoft Graph delegated permissions `Files.ReadWrite.AppFolder` (reading-log sync) and `Files.Read` (Import from OneDrive), plus `offline_access`, which is usually there already.
+4. Copy the **Application (client) ID**. Either paste it into Pagefork (Reading log → cloud button → App ID, or Import → From OneDrive…), or build it in by setting `VITE_ONEDRIVE_CLIENT_ID` for the build. It isn't a secret.
 
 ## Development
 
