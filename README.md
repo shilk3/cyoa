@@ -24,7 +24,7 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 
 **Reader**
 - Shows each passage with its choices; your place is saved automatically after every choice
-- Turn pages sideways like an e-reader (swipe, tap the edge, ‹ › or arrow keys), two pages side by side on big screens; choosing jumps to the page where the new text starts. Display → Layout switches to one scrolling page
+- Turn pages sideways like an e-reader (swipe, or tap the left or right side; arrow keys on a computer), two pages side by side on big screens; choosing jumps to the page where the new text starts. Display → Layout switches to one scrolling page
 - The library shows **% read**: the share of the book's sections you've seen across all your read-throughs (pass-and-play and online games count too)
 - *Back* undoes your last choice, the way you'd keep a finger in the page of a paper gamebook
 - Named bookmarks
@@ -39,7 +39,8 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 - Sample: *The Clocktower Heist* (3 players).
 
 **E-book reader** (standard `.epub` files)
-- Turn pages with a swipe, by tapping the left or right edge, with the arrow buttons, or with the arrow keys
+- Turn pages with a swipe or by tapping the left or right side of the page (arrow keys on a computer)
+- Dark mode works in every book, even ones that set their own text colours
 - Switch between page and scroll layout, and change the text size
 - Table of contents, chapter name and percentage read
 - Your position is saved automatically

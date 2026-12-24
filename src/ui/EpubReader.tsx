@@ -54,7 +54,11 @@ function themeRules(layout: LayoutPrefs, flow: Flow) {
     body,
     'p, li, blockquote, div': { 'line-height': `${lineHeight} !important` },
     p: { 'margin-top': '0 !important', 'margin-bottom': `${paragraphGap} !important` },
-    'a, a:link, a:visited': { color: `${v('--accent')} !important` },
+    // Some books set their own text and background colours (often black text), which made them
+    // unreadable in dark mode. Every element takes the theme's text colour instead, on a clear
+    // background.
+    'body *': { color: 'inherit !important', 'background-color': 'transparent !important', 'border-color': `${v('--border')} !important` },
+    'a, a:link, a:visited, a *': { color: `${v('--accent')} !important` },
   };
 }
 
@@ -71,8 +75,6 @@ export function EpubReader({ book }: { book: Book }) {
   const [percent, setPercent] = useState<number | null>(null);
   const [chapter, setChapter] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [atStart, setAtStart] = useState(true);
-  const [atEnd, setAtEnd] = useState(false);
 
   // (Re)create the rendition when the book or the layout mode changes.
   useEffect(() => {
@@ -121,8 +123,6 @@ export function EpubReader({ book }: { book: Book }) {
         };
 
         rendition.on('relocated', (loc: { start: { cfi: string; href: string }; atStart: boolean; atEnd: boolean }) => {
-          setAtStart(loc.atStart);
-          setAtEnd(loc.atEnd);
           setChapter(labelFor(loc.start.href));
           lastCfi = loc.start.cfi;
           if (epub!.locations.length()) lastPercent = epub!.locations.percentageFromCfi(loc.start.cfi);
@@ -150,8 +150,8 @@ export function EpubReader({ book }: { book: Book }) {
           if ((e.target as Element | null)?.closest?.('a')) return;
           const x = e.screenX - window.screenX;
           const w = window.innerWidth;
-          if (x < w * 0.25) void rendition!.prev();
-          else if (x > w * 0.75) void rendition!.next();
+          if (x < w / 3) void rendition!.prev();
+          else if (x > (w * 2) / 3) void rendition!.next();
         });
         rendition.on('keyup', (e: KeyboardEvent) => onKey(e));
 
@@ -255,13 +255,12 @@ export function EpubReader({ book }: { book: Book }) {
         </div>
       )}
 
+      {/* Turn pages by swiping or tapping the left or right edge, like other e-readers. */}
       <footer className="epub-footer">
-        <button className="btn" onClick={() => void renditionRef.current?.prev()} disabled={atStart} aria-label="Previous page">‹</button>
         <span className="epub-where muted small">
           {chapter && <span className="epub-chapter">{chapter}</span>}
           {percent !== null && <span>{Math.round(percent * 100)}%</span>}
         </span>
-        <button className="btn" onClick={() => void renditionRef.current?.next()} disabled={atEnd} aria-label="Next page">›</button>
       </footer>
     </div>
   );
