@@ -4,7 +4,7 @@ const SWIPE_PX = 50;
 
 /**
  * Lays its content out as pages (CSS columns), turned by swiping sideways, tapping the left or
- * right edge, the ‹ › buttons or the arrow keys. Two pages side by side on wide screens.
+ * right edge (like other e-readers), or the arrow keys. Two pages side by side on wide screens.
  * Whenever `anchorKey` changes (a choice was made), it turns to the page where the newest
  * chosen line (`.picked`) is, so the story carries on from there.
  */
@@ -74,12 +74,12 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
           if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
         }}
         onClick={(e) => {
-          // Tap the outer quarter of the page to turn it (not when tapping a choice or a link).
+          // Tap the left or right third of the page to turn it (not when tapping a choice or a link).
           if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
           const r = e.currentTarget.getBoundingClientRect();
           const x = (e.clientX - r.left) / r.width;
-          if (x < 0.25) go(-1);
-          else if (x > 0.75) go(1);
+          if (x < 1 / 3) go(-1);
+          else if (x > 2 / 3) go(1);
         }}
       >
         <div
@@ -98,11 +98,9 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
         </div>
       </div>
       <footer className="pager-footer">
-        <button className="btn" onClick={() => go(-1)} disabled={page <= 0} aria-label="Previous page">‹</button>
         <span className="muted small" aria-live="polite">
           Page {page + 1} of {pages}
         </span>
-        <button className="btn" onClick={() => go(1)} disabled={page >= pages - 1} aria-label="Next page">›</button>
       </footer>
     </div>
   );

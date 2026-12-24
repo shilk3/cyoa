@@ -339,7 +339,6 @@ a { color: var(--accent); }
 @media (min-width: 761px) { .ebook-stage { padding: 12px var(--page-margin, 16px) 0; } }
 .ebook-host { width: 100%; max-width: var(--page-width, 960px); height: 100%; }
 .epub-footer { display: flex; align-items: center; gap: 12px; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
-.epub-footer .btn { font-size: 1.3rem; line-height: 1; padding: 6px 16px; }
 .epub-where { flex: 1; display: flex; justify-content: center; gap: 12px; min-width: 0; text-align: center; }
 .epub-chapter { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toc { list-style: none; padding: 0 0 0 14px; margin: 0; }
@@ -574,8 +573,7 @@ a { color: var(--accent); }
 .pager-content .story img { max-height: calc(var(--pager-h, 60vh) * 0.6); width: auto; }
 .pager-content .turn-banner { margin-bottom: 0.8em; }
 @media (prefers-reduced-motion: reduce) { .pager-content { transition: none; } }
-.pager-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); flex-shrink: 0; }
-.pager-footer .btn { font-size: 1.3rem; line-height: 1; padding: 6px 16px; }
+.pager-footer { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); flex-shrink: 0; }
 
 /* Folder import */
 .info-box { background: var(--btn); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
