@@ -9,7 +9,9 @@
  * The password is stored as a salted PBKDF2 hash in the same database as the books, so the two
  * can't get out of step (clearing other site storage can't remove the password but keep the folders).
  */
-import { deleteFolderAndBooks, deleteMeta, getMeta, listFolders, putMeta } from '../storage/db';
+import { deleteFolderAndBooks, deleteMeta, getMeta, listBooks, listFolders, putMeta } from '../storage/db';
+import { isHiddenIn } from '../book/folderTree';
+import { forgetEntriesFor } from '../tracker/log';
 
 const KEY = 'hidden-folders-password';
 const EVENT = 'inkbook:hiddenchange';
@@ -78,7 +80,11 @@ export function hideAgain(): void {
 
 /** Forgotten password: delete every hidden folder and the books in it, then clear the password. */
 export async function deleteHiddenFolders(): Promise<number> {
-  const hidden = (await listFolders()).filter((f) => f.hidden);
+  const folders = await listFolders();
+  const hidden = folders.filter((f) => f.hidden);
+  // Their reading-log entries go too: otherwise whoever sets the next password would see them.
+  const books = (await listBooks()).filter((b) => isHiddenIn(folders, b.folderId)).map((b) => b.id);
+  await forgetEntriesFor(books);
   // Deleting a hidden folder also deletes the folders inside it, so some may already be gone.
   for (const f of hidden) await deleteFolderAndBooks(f.id);
   await deleteMeta(KEY);

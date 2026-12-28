@@ -9,7 +9,7 @@ const TURN_PX = 30;
 /** A quick flick turns the page after only this far... */
 const FLICK_PX = 10;
 /** ...if it moved at least this fast (px per ms). */
-const FLICK_SPEED = 0.25;
+const FLICK_SPEED = 0.18;
 /** Movement before deciding whether a gesture is sideways or up/down. */
 const LOCK_PX = 8;
 

@@ -20,12 +20,14 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 **Reading log** (the list button in the library)
 - A private record of what you've read: status (Reading, Read, Want to read, Didn't finish), dates, star rating, where it's from (e.g. Smashwords), tags and notes. Filter, search, and download it as a spreadsheet.
 - Books you open in Pagefork are added automatically as Reading; reaching an ending of a choose-your-own-adventure book marks it Read. Add anything read elsewhere by hand, or use "Reading log…" in a book's ⋯ menu.
-- **Omnibus e-books** (box sets holding several books): in the e-book's Contents, tap "Several books in this e-book?" and tick where each book starts (Pagefork guesses from the table of contents). Each book then gets its own log entry, and reaching the next book marks the one before as Read.
+- Filter by status, by author, and (while hidden folders are shown) to only or without hidden books; search titles, authors and notes
+- Deleting a book from the library keeps its log entry. If the book was locked or in a hidden folder, the entry stays just as private: hidden entries only show while hidden folders are shown, locked ones after Face ID, and neither goes to OneDrive. Deleting hidden folders because the password is lost also removes their books' log entries, so whoever sets the next password can't see them
+- **Omnibus e-books** (box sets holding several books): at the top of the e-book's Contents, tap "Several books in this e-book?" and tick where each book starts (Pagefork guesses from the table of contents). Each book then gets its own log entry, and reaching the next book marks the one before as Read.
 - **OneDrive sync** (cloud button): the log is saved to *OneDrive › Apps › Pagefork* as `reading-log.json` plus `reading-log.csv` for Excel, and kept the same on every device. Pagefork can only see its own app folder. Microsoft makes browser apps sign in again about once a day; until you tap Reconnect, changes stay safe on the device. Entries for locked books, and books in locked or hidden folders, stay on the device and aren't sent to OneDrive (and only show in the log while unlocked or shown).
 
 **Reader**
 - Shows each passage with its choices; your place is saved automatically after every choice
-- Turn pages sideways like an e-reader (a short swipe or flick, or tap the left or right side; arrow keys on a computer). The page follows your finger as you swipe, two pages side by side on big screens; choosing jumps to the page where the new text starts. Display → Layout switches to one scrolling page
+- Turn pages sideways like an e-reader (a short swipe or flick, or tap the left or right side; arrow keys on a computer), two pages side by side on big screens; choosing jumps to the page where the new text starts. Display → Layout switches to one scrolling page
 - The library shows **% read**: the share of the book's sections you've seen across all your read-throughs (pass-and-play and online games count too), and how many times you've read it to an ending
 - After reading a book to the end three times, Display → **Mark choices I've made before** shows which choices you've already tried, so you can find new paths
 - *Back* undoes your last choice, the way you'd keep a finger in the page of a paper gamebook
