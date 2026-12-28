@@ -4,7 +4,7 @@
  * of each entry wins), stores the result here and writes it back, along with a spreadsheet copy.
  */
 import { listLog } from '../storage/db';
-import { cleanEntry, mergeLogs, onLocalLogChange, privateBooks, storeSynced, toCsv } from './log';
+import { cleanEntry, mergeLogs, onLocalLogChange, privacyOf, privateBooks, storeSynced, toCsv } from './log';
 import { isConnected, OneDriveError, readFile, writeFile } from './onedrive';
 import type { LogEntry } from '../book/types';
 
@@ -63,9 +63,10 @@ async function syncOnce(): Promise<void> {
     const incoming = merged.filter((e) => localById.get(e.id)?.updated !== e.updated);
     if (incoming.length) await storeSynced(incoming);
 
-    // Write back everything except entries for locked books and books in locked or hidden folders.
+    // Write back everything except entries for locked books and books in locked or hidden folders
+    // (including such books that have since been deleted).
     const priv = await privateBooks();
-    const outgoing = merged.filter((e) => !(e.bookId && priv.has(e.bookId))).sort((a, b) => a.created.localeCompare(b.created));
+    const outgoing = merged.filter((e) => !privacyOf(e, priv)).sort((a, b) => a.created.localeCompare(b.created));
     const text = JSON.stringify({ app: 'Pagefork', version: 1, entries: outgoing }, null, 1);
     if (text !== remoteText) {
       await writeFile(LOG_FILE, text, 'application/json');

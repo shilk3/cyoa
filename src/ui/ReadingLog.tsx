@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LogEntry, ReadStatus } from '../book/types';
-import { deleteEntry, liveEntries, newEntry, onLogChange, privateBooks, saveEntries, STATUS_LABEL, toCsv, today } from '../tracker/log';
+import { deleteEntry, liveEntries, newEntry, onLogChange, privacyOf, privateBooks, saveEntries, STATUS_LABEL, toCsv, today } from '../tracker/log';
 import { clientId, disconnect, enableSync, isConnected, isSignedIn, setClientId, signIn } from '../tracker/onedrive';
 import { onSyncState, syncNow, syncState, type SyncState } from '../tracker/sync';
-import { isUnlocked } from '../security/faceLock';
+import { isUnlocked, markUnlocked, onLockChange, verifyUser } from '../security/faceLock';
 import { isRevealed, onHiddenChange } from '../security/hiddenFolders';
 import { DropPanel } from './DropPanel';
 import { Modal } from './FolderDialogs';
@@ -13,6 +13,8 @@ import { navigate } from './util';
 
 const ORDER: ReadStatus[] = ['reading', 'read', 'want', 'dnf'];
 type Filter = ReadStatus | 'all';
+/** Books in hidden folders (only ever shown while hidden folders are shown). */
+type HiddenFilter = 'with' | 'only' | 'without';
 
 function formatDate(d?: string): string {
   if (!d) return '';
@@ -28,7 +30,14 @@ function sortKey(e: LogEntry): string {
 export function ReadingLog() {
   const [entries, setEntries] = useState<LogEntry[] | null>(null);
   const [lockedCount, setLockedCount] = useState(0);
+  /** Locks to open (with Face ID) to show the entries of locked books. */
+  const [lockKeys, setLockKeys] = useState<string[]>([]);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  /** Entries for hidden books (books in hidden folders, or deleted ones that were). */
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState<Filter>('all');
+  const [author, setAuthor] = useState('');
+  const [hiddenFilter, setHiddenFilter] = useState<HiddenFilter>('with');
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<LogEntry | null>(null);
   const [showSync, setShowSync] = useState(false);
@@ -46,23 +55,29 @@ export function ReadingLog() {
   const refresh = useCallback(async () => {
     const [all, priv] = await Promise.all([liveEntries(), privateBooks()]);
     let locked = 0;
+    const keys = new Set<string>();
+    const hidden = new Set<string>();
     const visible = all.filter((e) => {
-      const p = e.bookId ? priv.get(e.bookId) : undefined;
+      const p = privacyOf(e, priv);
       if (!p) return true;
       if (p.hidden && !isRevealed()) return false; // say nothing at all about hidden books
       if (!p.locks.every(isUnlocked)) {
         locked++;
+        p.locks.forEach((k) => keys.add(k));
         return false;
       }
+      if (p.hidden) hidden.add(e.id);
       return true;
     });
     setLockedCount(locked);
+    setLockKeys([...keys]);
+    setHiddenIds(hidden);
     setEntries(visible);
   }, []);
 
   useEffect(() => {
     void refresh();
-    const offs = [onLogChange(() => void refresh()), onHiddenChange(() => void refresh()), onSyncState(() => setSync(syncState()))];
+    const offs = [onLogChange(() => void refresh()), onHiddenChange(() => void refresh()), onLockChange(() => void refresh()), onSyncState(() => setSync(syncState()))];
     if (isConnected()) void syncNow();
     return () => offs.forEach((off) => off());
   }, [refresh]);
@@ -78,9 +93,13 @@ export function ReadingLog() {
   const year = String(new Date().getFullYear());
   const readThisYear = (entries ?? []).filter((e) => e.status === 'read' && e.finished?.startsWith(year)).length;
 
+  const authors = [...new Set((entries ?? []).map((e) => e.author?.trim()).filter((a): a is string => !!a))].sort((a, b) => a.localeCompare(b));
+  const showHiddenFilter = hiddenIds.size > 0 && isRevealed();
   const q = query.trim().toLowerCase();
   const shown = (entries ?? [])
     .filter((e) => filter === 'all' || e.status === filter)
+    .filter((e) => !author || e.author?.trim() === author)
+    .filter((e) => !showHiddenFilter || hiddenFilter === 'with' || (hiddenFilter === 'only') === hiddenIds.has(e.id))
     .filter((e) => !q || [e.title, e.author, e.source, e.collection, e.notes, ...(e.tags ?? [])].some((v) => v?.toLowerCase().includes(q)))
     .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || sortKey(b).localeCompare(sortKey(a)));
 
@@ -142,6 +161,25 @@ export function ReadingLog() {
               ))}
             </div>
             <input className="log-search" type="search" placeholder="Search titles, authors, notes…" aria-label="Search the reading log" value={query} onChange={(e) => setQuery(e.target.value)} />
+            {(authors.length > 1 || showHiddenFilter) && (
+              <div className="log-filters">
+                {authors.length > 1 && (
+                  <select aria-label="Author" value={authors.includes(author) ? author : ''} onChange={(e) => setAuthor(e.target.value)}>
+                    <option value="">All authors</option>
+                    {authors.map((a) => (
+                      <option key={a} value={a}>{a}</option>
+                    ))}
+                  </select>
+                )}
+                {showHiddenFilter && (
+                  <select aria-label="Hidden books" value={hiddenFilter} onChange={(e) => setHiddenFilter(e.target.value as HiddenFilter)}>
+                    <option value="with">Including hidden books</option>
+                    <option value="only">Only hidden books</option>
+                    <option value="without">Without hidden books</option>
+                  </select>
+                )}
+              </div>
+            )}
             <ul className="log-list">
               {shown.map((e) => (
                 <li key={e.id}>
@@ -169,9 +207,24 @@ export function ReadingLog() {
             </ul>
             {shown.length === 0 && <p className="muted">Nothing matches.</p>}
             {lockedCount > 0 && (
-              <p className="muted small">
-                {lockedCount} entr{lockedCount === 1 ? 'y is' : 'ies are'} for locked books, so not shown. Open those books with Face ID to include them.
-              </p>
+              <div className="info-box small">
+                {lockedCount} entr{lockedCount === 1 ? 'y is' : 'ies are'} for locked books, so not shown.{' '}
+                <button
+                  className="link"
+                  onClick={async () => {
+                    try {
+                      setUnlockError(null);
+                      await verifyUser();
+                      lockKeys.forEach(markUnlocked);
+                    } catch (e) {
+                      setUnlockError((e as Error).message);
+                    }
+                  }}
+                >
+                  Show them (Face ID)
+                </button>
+                {unlockError && <p className="error-box">{unlockError}</p>}
+              </div>
             )}
             <div className="row log-foot">
               <button className="btn small" onClick={exportCsv}>

@@ -71,3 +71,33 @@ describe('omnibus e-books', () => {
     expect((await liveEntries()).filter((e) => e.bookId === book.id)).toHaveLength(2);
   });
 });
+
+describe('deleted private books', () => {
+  it('keep their log entries, as private as the books were', async () => {
+    const { putBook, putFolder, deleteBook } = await import('../storage/db');
+    const { keepPrivateWhenDeleted, privacyOf, privateBooks, entryForBook } = await import('../tracker/log');
+    await putFolder({ id: 'hf', name: 'Secret', hidden: true, created: 'x' });
+    const mk = (id: string, extra: Partial<Book>) => ({ id, kind: 'epub', manifest: { title: id, modified: '2026-01-01' }, storyJson: null, source: null, cover: null, assets: [], ...extra }) as unknown as Book;
+    await putBook(mk('hb', { folderId: 'hf' }));
+    await putBook(mk('lb', { locked: true }));
+    await putBook(mk('pb', {}));
+    for (const id of ['hb', 'lb', 'pb']) await logOpened(mk(id, {}));
+    await keepPrivateWhenDeleted(['hb', 'lb', 'pb']);
+    for (const id of ['hb', 'lb', 'pb']) await deleteBook(id);
+    const priv = await privateBooks();
+    expect(privacyOf((await entryForBook('hb'))!, priv)).toEqual({ hidden: true, locks: [] });
+    expect(privacyOf((await entryForBook('lb'))!, priv)?.locks).toHaveLength(1);
+    expect(privacyOf((await entryForBook('pb'))!, priv)).toBeUndefined();
+  });
+
+  it('are removed when hidden folders are deleted for a lost password', async () => {
+    const { putBook, putFolder } = await import('../storage/db');
+    const { deleteHiddenFolders } = await import('../security/hiddenFolders');
+    await putFolder({ id: 'hf2', name: 'Other', hidden: true, created: 'x' });
+    const b = { id: 'hb2', kind: 'epub', folderId: 'hf2', manifest: { title: 'Secret book', modified: '2026-01-01' }, storyJson: null, source: null, cover: null, assets: [] } as unknown as Book;
+    await putBook(b);
+    await logOpened(b);
+    await deleteHiddenFolders();
+    expect(await entryForBook('hb2')).toBeUndefined();
+  });
+});

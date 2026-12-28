@@ -17,7 +17,7 @@ import { HiddenFoldersSettings, MoveDialog, PasswordDialog } from './FolderDialo
 import { LibraryButton } from './LibraryButton';
 import { LockScreen } from './LockGate';
 import { EntryDialog } from './ReadingLog';
-import { entryForBook, newEntry, today } from '../tracker/log';
+import { entryForBook, keepPrivateWhenDeleted, newEntry, today } from '../tracker/log';
 import type { LogEntry } from '../book/types';
 
 // Import/export code includes the ink compiler; load it only when needed.
@@ -310,7 +310,8 @@ export function Library({ folderId }: { folderId?: string }) {
   }
 
   const onDelete = async (b: Book) => {
-    if (!confirm(`Delete “${b.manifest.title}” and your reading progress? This can't be undone.`)) return;
+    if (!confirm(`Delete “${b.manifest.title}” and your reading progress? This can't be undone. (It stays in your reading log.)`)) return;
+    await keepPrivateWhenDeleted([b.id]); // the log entry stays, still private if the book was
     await deleteBook(b.id);
     await refresh();
   };

@@ -192,14 +192,51 @@ export function cleanEntry(raw: unknown): LogEntry | null {
   };
 }
 
+export interface Privacy {
+  hidden: boolean;
+  /** Lock keys that must be unlocked (Face ID) to show the entry. */
+  locks: string[];
+}
+
+/** The lock key for the entry of a deleted locked book. */
+export const entryLockKey = (e: LogEntry) => `log:${e.id}`;
+
+/** How private an entry is (undefined: not at all), from its book or, for deleted books, the entry itself. */
+export function privacyOf(e: LogEntry, books: Map<string, Privacy>): Privacy | undefined {
+  const p = e.bookId ? books.get(e.bookId) : undefined;
+  if (p) return p;
+  if (e.private === 'hidden') return { hidden: true, locks: [] };
+  if (e.private === 'locked') return { hidden: false, locks: [entryLockKey(e)] };
+  return undefined;
+}
+
+/**
+ * Books are about to be deleted: their log entries stay, as private as the books were (hidden or
+ * locked), so deleting a private book doesn't put its title on show or send it to OneDrive.
+ */
+export async function keepPrivateWhenDeleted(bookIds: string[]): Promise<void> {
+  const priv = await privateBooks();
+  const ids = new Set(bookIds);
+  const changes = (await liveEntries())
+    .filter((e) => e.bookId && ids.has(e.bookId) && priv.has(e.bookId))
+    .map((e): LogEntry => ({ ...e, private: priv.get(e.bookId!)!.hidden ? 'hidden' : 'locked' }));
+  if (changes.length) await saveEntries(changes);
+}
+
+/** Removes the entries for these books (used when hidden folders are deleted for a lost password). */
+export async function forgetEntriesFor(bookIds: string[]): Promise<void> {
+  const ids = new Set(bookIds);
+  for (const e of await liveEntries()) if (e.bookId && ids.has(e.bookId)) await deleteEntry(e);
+}
+
 /**
  * Books whose log entries stay private: locked books, and books in locked or hidden folders.
  * Their entries aren't sent to OneDrive, and only show in the log while they're unlocked/shown.
  */
-export async function privateBooks(): Promise<Map<string, { hidden: boolean; locks: string[] }>> {
+export async function privateBooks(): Promise<Map<string, Privacy>> {
   const [{ listBooks, listFolders }, { isHiddenIn, lockedIn }] = await Promise.all([import('../storage/db'), import('../book/folderTree')]);
   const folders = await listFolders();
-  const out = new Map<string, { hidden: boolean; locks: string[] }>();
+  const out = new Map<string, Privacy>();
   for (const b of await listBooks()) {
     const hidden = isHiddenIn(folders, b.folderId);
     const locks = [...lockedIn(folders, b.folderId), ...(b.locked ? [b.id] : [])];

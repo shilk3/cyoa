@@ -151,6 +151,11 @@ export interface LogEntry {
   part?: string;
   /** The omnibus a part belongs to (its title), shown with the entry. */
   collection?: string;
+  /**
+   * Set when a private book is deleted, so its entry stays as private as the book was: 'hidden'
+   * (it was in a hidden folder) or 'locked'. Such entries are never sent to OneDrive.
+   */
+  private?: 'hidden' | 'locked';
   created: string;
   updated: string; // ISO time; the newer copy wins when syncing
   deleted?: boolean;

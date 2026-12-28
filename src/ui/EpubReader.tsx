@@ -5,7 +5,7 @@ import { getBook, getPosition, putBook, putPosition } from '../storage/db';
 import { dropWholeBookEntry, logOpened, logPartOpened } from '../tracker/log';
 import { PartsDialog } from './PartsDialog';
 import { LibraryButton } from './LibraryButton';
-import { ToolButton } from './icons';
+import { Icon, ToolButton } from './icons';
 import { DropPanel } from './DropPanel';
 import { ThemePicker } from './ThemePicker';
 import { onThemeChange } from './theme';
@@ -53,8 +53,6 @@ function themeRules(layout: LayoutPrefs, flow: Flow) {
     'line-height': `${lineHeight} !important`,
   };
   if (flow === 'scrolled-doc') body.padding = `0 ${MARGINS[layout.margins]}px !important`;
-  // In page layout sideways swipes turn pages, so the browser shouldn't treat them as scrolling.
-  else body['touch-action'] = 'pan-y pinch-zoom';
   return {
     body,
     'p, li, blockquote, div': { 'line-height': `${lineHeight} !important` },
@@ -95,7 +93,24 @@ export function EpubReader({ book }: { book: Book }) {
     const epub = epubRef.current;
     const list = partsRef.current;
     if (!epub || !list.length) return;
-    const starts = list.map((p) => (epub.spine.get(p.href.split('#')[0]) as { index?: number } | null)?.index ?? Infinity);
+    // Contents links can be written relative to a different folder than the book's page list,
+    // so fall back to matching the end of the file path. Never let this get in the way of reading.
+    const spineItems = ((epub.spine as unknown as { spineItems?: { href: string; index: number }[] }).spineItems ?? []);
+    const startOf = (href: string) => {
+      const file = decodeURIComponent(href.split('#')[0]);
+      try {
+        const hit = (epub.spine.get(file) as { index?: number } | null)?.index;
+        if (hit !== undefined) return hit;
+      } catch {
+        /* fall through */
+      }
+      const found = spineItems.find((s) => {
+        const h = decodeURIComponent(s.href);
+        return h === file || h.endsWith('/' + file) || file.endsWith('/' + h);
+      });
+      return found ? found.index : Infinity;
+    };
+    const starts = list.map((p) => startOf(p.href));
     let current = -1;
     starts.forEach((start, i) => {
       if (start <= index && (current < 0 || start >= starts[current])) current = i;
@@ -168,53 +183,35 @@ export function EpubReader({ book }: { book: Book }) {
 
         rendition.on('relocated', (loc: { start: { cfi: string; href: string; index: number }; atStart: boolean; atEnd: boolean }) => {
           setChapter(labelFor(loc.start.href));
-          trackPart(loc.start.index);
+          try {
+            trackPart(loc.start.index);
+          } catch {
+            // The reading log must never stop the page turning.
+          }
           lastCfi = loc.start.cfi;
           if (epub!.locations.length()) lastPercent = epub!.locations.percentageFromCfi(loc.start.cfi);
           setPercent(lastPercent);
           savePosition();
         });
 
-        // Swipe and tap-to-turn on touch screens. Links inside the book still work. Touches
-        // happen inside the book's frame, so their positions are turned into screen positions
-        // (the frame itself moves while the page follows the finger).
+        // Swipe and tap-to-turn on touch screens. Links inside the book still work. Swipes are
+        // measured within the book's frame (which stays put), taps by where they are on screen.
         const swipe = new SwipeTracker();
-        const onScreen = (e: { target: EventTarget | null }, p: { clientX: number; clientY: number }) => {
-          const frame = (e.target as Node | null)?.ownerDocument?.defaultView?.frameElement;
-          const r = frame?.getBoundingClientRect();
-          return { x: p.clientX + (r?.left ?? 0), y: p.clientY + (r?.top ?? 0) };
-        };
-        const setDrag = (dx: number) => {
-          el.style.transition = dx ? 'none' : '';
-          el.style.transform = dx ? `translateX(${dx}px)` : '';
-        };
         rendition.on('touchstart', (e: TouchEvent) => {
           if (prefs.flow !== 'paginated' || e.touches.length > 1) return swipe.cancel();
-          const p = onScreen(e, e.touches[0]);
-          swipe.start(p.x, p.y);
+          swipe.start(e.touches[0].clientX, e.touches[0].clientY);
         });
         rendition.on('touchmove', (e: TouchEvent) => {
-          const p = onScreen(e, e.touches[0]);
-          const dx = swipe.move(p.x, p.y);
-          if (dx !== null) setDrag(dx);
+          swipe.move(e.touches[0].clientX, e.touches[0].clientY);
         });
         rendition.on('touchend', (e: TouchEvent) => {
-          const p = onScreen(e, e.changedTouches[0]);
-          const turn = swipe.end(p.x, p.y);
-          setDrag(0);
+          const turn = swipe.end(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
           if (turn) void (turn > 0 ? rendition!.next() : rendition!.prev());
-        });
-        // epub.js doesn't pass touchcancel on (iOS sends it when it takes a gesture over).
-        rendition.hooks.content.register((contents: { document: Document }) => {
-          contents.document.addEventListener('touchcancel', () => {
-            swipe.cancel();
-            setDrag(0);
-          });
         });
         rendition.on('click', (e: MouseEvent) => {
           if (prefs.flow !== 'paginated') return;
           if ((e.target as Element | null)?.closest?.('a')) return;
-          const x = onScreen(e, e).x;
+          const x = e.screenX - window.screenX;
           const w = window.innerWidth;
           if (x < w / 3) void rendition!.prev();
           else if (x > (w * 2) / 3) void rendition!.next();
@@ -291,17 +288,23 @@ export function EpubReader({ book }: { book: Book }) {
 
         {panel === 'toc' && (
           <DropPanel onClose={() => setPanel('none')}>
-            {toc.length === 0 ? <p className="muted">This book has no table of contents.</p> : <TocList items={toc} onGo={goTo} />}
             {toc.length > 0 && (
-              <p className="toc-parts">
-                <button className="link small" onClick={() => {
+              // Not part of the contents: a setting for the reading log, so it looks like one.
+              <button
+                className="toc-parts"
+                onClick={() => {
                   setPanel('none');
                   setEditingParts(true);
-                }}>
-                  {parts.length ? `Reading log: tracked as ${parts.length} books…` : 'Several books in this e-book?'}
-                </button>
-              </p>
+                }}
+              >
+                <Icon name="log" />
+                <span>
+                  <strong>{parts.length ? `Tracked as ${parts.length} books` : 'Several books in this e-book?'}</strong>
+                  <small className="muted">{parts.length ? 'Change how the reading log splits this e-book' : 'Track each one separately in your reading log'}</small>
+                </span>
+              </button>
             )}
+            {toc.length === 0 ? <p className="muted">This book has no table of contents.</p> : <TocList items={toc} onGo={goTo} />}
           </DropPanel>
         )}
         {panel === 'settings' && (
