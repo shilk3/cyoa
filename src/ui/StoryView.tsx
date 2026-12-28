@@ -13,6 +13,8 @@ interface Props {
   onRestart?: () => void;
   /** Multiplayer: shown above the choices (whose turn it is). */
   choicesHeader?: ReactNode;
+  /** Choices made on earlier read-throughs (Choice.key), marked so the reader can try new paths. */
+  chosenBefore?: Set<string>;
   /** Multiplayer: someone else is choosing, so the choices are shown but can't be tapped. */
   choicesDisabled?: boolean;
   /** Scrolls the newest content into view after each choice. */
@@ -29,7 +31,7 @@ function pageStart(transcript: TranscriptEntry[]): number {
   return 0;
 }
 
-export function StoryView({ transcript, choices, ended, ending, assetUrls, onChoose, onRestart, choicesHeader, choicesDisabled, scrollContainer, autoScroll = true }: Props) {
+export function StoryView({ transcript, choices, ended, ending, assetUrls, onChoose, onRestart, choicesHeader, choicesDisabled, chosenBefore, scrollContainer, autoScroll = true }: Props) {
   const lastChoiceRef = useRef<HTMLParagraphElement | null>(null);
   const start = pageStart(transcript);
   const visible = transcript.slice(start);
@@ -82,8 +84,14 @@ export function StoryView({ transcript, choices, ended, ending, assetUrls, onCho
       {choices.length > 0 && (
         <div className={`choices ${choicesDisabled ? 'waiting' : ''}`} role="group" aria-label="Choices">
           {choices.map((c) => (
-            <button key={c.index} className="choice" disabled={choicesDisabled} onClick={() => onChoose(c.index)}>
+            <button
+              key={c.index}
+              className={`choice ${c.key && chosenBefore?.has(c.key) ? 'chosen-before' : ''}`}
+              disabled={choicesDisabled}
+              onClick={() => onChoose(c.index)}
+            >
               {c.text}
+              {c.key && chosenBefore?.has(c.key) && <span className="chosen-mark"> ✓ chosen before</span>}
             </button>
           ))}
         </div>

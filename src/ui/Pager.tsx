@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-
-const SWIPE_PX = 50;
+import { SwipeTracker } from './swipe';
 
 /**
  * Lays its content out as pages (CSS columns), turned by swiping sideways, tapping the left or
@@ -14,7 +13,9 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
-  const touch = useRef<{ x: number; y: number } | null>(null);
+  const swipe = useRef(new SwipeTracker());
+  /** How far the page is being dragged sideways, so it follows the finger. */
+  const [drag, setDrag] = useState(0);
 
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -64,14 +65,26 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
       <div
         className="pager-viewport"
         ref={viewport}
-        onTouchStart={(e) => (touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
+        onTouchStart={(e) => {
+          if (e.touches.length > 1) return swipe.current.cancel(); // pinching
+          swipe.current.start(e.touches[0].clientX, e.touches[0].clientY);
+        }}
+        onTouchMove={(e) => {
+          const dx = swipe.current.move(e.touches[0].clientX, e.touches[0].clientY);
+          if (dx === null) return;
+          // Past the first or last page the page only gives a little, so you can feel the end.
+          const atEdge = (dx > 0 && page === 0) || (dx < 0 && page >= pages - 1);
+          setDrag(atEdge ? dx / 4 : dx);
+        }}
         onTouchEnd={(e) => {
-          const start = touch.current;
-          touch.current = null;
-          if (!start) return;
-          const dx = e.changedTouches[0].clientX - start.x;
-          const dy = e.changedTouches[0].clientY - start.y;
-          if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+          const t = e.changedTouches[0];
+          const turn = swipe.current.end(t.clientX, t.clientY);
+          setDrag(0);
+          if (turn) go(turn);
+        }}
+        onTouchCancel={() => {
+          swipe.current.cancel();
+          setDrag(0);
         }}
         onClick={(e) => {
           // Tap the left or right third of the page to turn it (not when tapping a choice or a link).
@@ -90,7 +103,8 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
             height: `${size.h}px`,
             columnWidth: `${colWidth}px`,
             columnGap: `${gap}px`,
-            transform: `translateX(${-page * step}px)`,
+            transform: `translateX(${-page * step + drag}px)`,
+            transition: drag ? 'none' : undefined,
             ['--pager-h' as string]: `${size.h}px`,
           }}
         >

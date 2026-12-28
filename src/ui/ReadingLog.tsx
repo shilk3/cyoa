@@ -81,7 +81,7 @@ export function ReadingLog() {
   const q = query.trim().toLowerCase();
   const shown = (entries ?? [])
     .filter((e) => filter === 'all' || e.status === filter)
-    .filter((e) => !q || [e.title, e.author, e.source, e.notes, ...(e.tags ?? [])].some((v) => v?.toLowerCase().includes(q)))
+    .filter((e) => !q || [e.title, e.author, e.source, e.collection, e.notes, ...(e.tags ?? [])].some((v) => v?.toLowerCase().includes(q)))
     .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || sortKey(b).localeCompare(sortKey(a)));
 
   const sources = [...new Set((entries ?? []).map((e) => e.source).filter((s): s is string => !!s))].sort();
@@ -148,7 +148,9 @@ export function ReadingLog() {
                   <button className="log-row" onClick={() => setEditing(e)}>
                     <span className="log-main">
                       <span className="log-title">{e.title || 'Untitled'}</span>
-                      {e.author && <span className="muted small">{e.author}</span>}
+                      {(e.author || e.collection) && (
+                        <span className="muted small">{[e.author, e.collection && `in ${e.collection}`].filter(Boolean).join(' · ')}</span>
+                      )}
                       <span className="muted small">
                         {[
                           STATUS_LABEL[e.status],
@@ -237,7 +239,7 @@ export function EntryDialog({ entry, sources = [], isNew = !entry.title, onClose
       <div className="entry-form">
         <label className="field">
           <span>Title</span>
-          <input value={e.title} autoFocus={isNew} onChange={(ev) => up({ title: ev.target.value })} disabled={!!entry.bookId} />
+          <input value={e.title} autoFocus={isNew} onChange={(ev) => up({ title: ev.target.value })} disabled={!!entry.bookId && !entry.part} />
         </label>
         <label className="field">
           <span>Author</span>

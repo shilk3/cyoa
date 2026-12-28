@@ -11,6 +11,8 @@ export interface Choice {
   index: number;
   text: string;
   tags: string[];
+  /** Identifies the choice in the story (the same on every read-through), for "chosen before". */
+  key?: string;
 }
 
 export class StoryEngine {
@@ -42,7 +44,7 @@ export class StoryEngine {
   }
 
   get choices(): Choice[] {
-    return this.story.currentChoices.map((c) => ({ index: c.index, text: c.text, tags: c.tags ?? [] }));
+    return this.story.currentChoices.map((c) => ({ index: c.index, text: c.text, tags: c.tags ?? [], key: c.pathStringOnChoice || undefined }));
   }
 
   choose(index: number): void {

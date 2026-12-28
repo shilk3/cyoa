@@ -101,6 +101,27 @@ export async function recordEnding(bookId: string, ending: string): Promise<Prog
   return p;
 }
 
+/** A read-through reached an ending. Books read before this was counted start from their endings found. */
+export async function recordFinish(bookId: string): Promise<Progress> {
+  const p = await getProgress(bookId);
+  const next = { ...p, finishes: (p.finishes ?? p.endings.length) + 1 };
+  await (await db()).put('progress', next);
+  return next;
+}
+
+export async function recordChoice(bookId: string, key: string): Promise<Progress> {
+  const p = await getProgress(bookId);
+  if (p.chosen?.includes(key)) return p;
+  const next = { ...p, chosen: [...(p.chosen ?? []), key] };
+  await (await db()).put('progress', next);
+  return next;
+}
+
+/** Times read to the end, counting books finished before this was recorded by their endings found. */
+export function finishCount(p: Progress): number {
+  return p.finishes ?? p.endings.length;
+}
+
 export async function getPosition(bookId: string): Promise<EpubPosition | undefined> {
   return (await db()).get('positions', bookId);
 }

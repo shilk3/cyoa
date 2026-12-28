@@ -4,7 +4,7 @@
  * Books opened in Pagefork are logged automatically; anything else can be added by hand.
  */
 import { listLog, putLogEntries } from '../storage/db';
-import type { Book, LogEntry, ReadStatus } from '../book/types';
+import type { Book, BookPart, LogEntry, ReadStatus } from '../book/types';
 
 const EVENT = 'pagefork:logchange'; // you changed the log (so it needs syncing)
 const REFRESH = 'pagefork:logrefresh'; // the log changed some other way (a sync brought changes in)
@@ -55,8 +55,9 @@ export async function liveEntries(): Promise<LogEntry[]> {
   return (await listLog()).filter((e) => !e.deleted);
 }
 
-export async function entryForBook(bookId: string): Promise<LogEntry | undefined> {
-  return (await liveEntries()).find((e) => e.bookId === bookId);
+/** The entry for a book, or for one of the books inside an omnibus e-book (`part`). */
+export async function entryForBook(bookId: string, part?: string): Promise<LogEntry | undefined> {
+  return (await liveEntries()).find((e) => e.bookId === bookId && (e.part ?? undefined) === part);
 }
 
 export function newEntry(partial: Partial<LogEntry> & { title: string }): LogEntry {
@@ -90,6 +91,44 @@ export async function logFinished(book: Book): Promise<void> {
   await saveEntries([{ ...base, status: 'read', finished: base.finished ?? today() }]);
 }
 
+/**
+ * Reading one of the books inside an omnibus e-book: log it as being read. Reaching it from the
+ * book just before it counts as having finished that one.
+ */
+export async function logPartOpened(book: Book, part: BookPart, previous?: BookPart): Promise<void> {
+  const changes: LogEntry[] = [];
+  const existing = await entryForBook(book.id, part.href);
+  if (!existing) {
+    changes.push(
+      newEntry({
+        title: part.title,
+        author: book.manifest.author || undefined,
+        collection: book.manifest.title,
+        status: 'reading',
+        started: today(),
+        bookId: book.id,
+        part: part.href,
+      }),
+    );
+  } else if (existing.status === 'want') {
+    changes.push({ ...existing, status: 'reading', started: existing.started ?? today() });
+  }
+  if (previous) {
+    const prev = await entryForBook(book.id, previous.href);
+    if (prev?.status === 'reading') changes.push({ ...prev, status: 'read', finished: prev.finished ?? today() });
+  }
+  if (changes.length) await saveEntries(changes);
+}
+
+/**
+ * An e-book was set up as several books. Its single "reading" entry, if it has nothing of yours in
+ * it (no rating, notes or tags), is replaced by the separate ones.
+ */
+export async function dropWholeBookEntry(bookId: string): Promise<void> {
+  const e = await entryForBook(bookId);
+  if (e && e.status === 'reading' && !e.rating && !e.notes && !e.tags?.length) await deleteEntry(e);
+}
+
 export async function deleteEntry(e: LogEntry): Promise<void> {
   // Keep only what's needed to sync the deletion.
   await saveEntries([{ id: e.id, title: '', status: e.status, created: e.created, updated: e.updated, deleted: true }]);
@@ -105,7 +144,7 @@ export function mergeLogs(a: LogEntry[], b: LogEntry[]): LogEntry[] {
   return [...out.values()];
 }
 
-const CSV_COLUMNS = ['Title', 'Author', 'Source', 'Status', 'Started', 'Finished', 'Rating', 'Tags', 'Notes'] as const;
+const CSV_COLUMNS = ['Title', 'Author', 'Source', 'Status', 'Started', 'Finished', 'Rating', 'Tags', 'Notes', 'Collection'] as const;
 
 function csvCell(v: string | number | undefined): string {
   const s = v === undefined ? '' : String(v);
@@ -119,7 +158,7 @@ export function toCsv(entries: LogEntry[]): string {
   const rows = entries
     .filter((e) => !e.deleted)
     .sort((x, y) => (y.finished ?? y.started ?? y.created).localeCompare(x.finished ?? x.started ?? x.created))
-    .map((e) => [e.title, e.author, e.source, STATUS_LABEL[e.status], e.started, e.finished, e.rating, e.tags?.join('; '), e.notes].map(csvCell).join(','));
+    .map((e) => [e.title, e.author, e.source, STATUS_LABEL[e.status], e.started, e.finished, e.rating, e.tags?.join('; '), e.notes, e.collection].map(csvCell).join(','));
   return '\ufeff' + [CSV_COLUMNS.join(','), ...rows].join('\r\n') + '\r\n';
 }
 
@@ -145,6 +184,8 @@ export function cleanEntry(raw: unknown): LogEntry | null {
     notes: str('notes', 10_000),
     tags: Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === 'string').slice(0, 30).map((t) => t.slice(0, 50)) : undefined,
     bookId: str('bookId', 100),
+    part: str('part', 1000),
+    collection: str('collection'),
     created: str('created', 40) ?? (r.updated as string),
     updated: (r.updated as string).slice(0, 40),
     deleted: r.deleted === true ? true : undefined,

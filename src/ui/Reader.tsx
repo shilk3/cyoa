@@ -5,7 +5,7 @@ import { StoryEngine } from '../ink/engine';
 import { nameVars, newSeed, partyInfo, whoChooses, type PartyInfo } from '../ink/multiplayer';
 import { PartySetup, type PartyChoice } from './PartySetup';
 import { logFinished, logOpened } from '../tracker/log';
-import { getBook, getSave, listSaves, putSave, deleteSave, recordEnding, recordSeen } from '../storage/db';
+import { finishCount, getBook, getProgress, getSave, listSaves, putSave, deleteSave, recordChoice, recordEnding, recordFinish, recordSeen } from '../storage/db';
 import { useAssetUrls } from './hooks';
 import { StoryView } from './StoryView';
 import { navigate } from './util';
@@ -19,6 +19,9 @@ import { Pager } from './Pager';
 import { useStoredNumber } from './hooks';
 
 const AUTO = 'auto';
+/** Read-throughs to an ending before "show choices I've made before" is offered. */
+const FINISHES_TO_UNLOCK = 3;
+const SHOW_CHOSEN_KEY = 'pagefork:show-chosen';
 const PARTY = 'party';
 
 // epub.js is only needed for standard e-books.
@@ -45,6 +48,18 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
   const [bookmarks, setBookmarks] = useState<SaveGame[]>([]);
   const assetUrls = useAssetUrls(book?.assets);
   const rerender = () => setTick((t) => t + 1);
+  /** Choices made on earlier read-throughs, and how many times the book has been finished. */
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set());
+  const [finishes, setFinishes] = useState(0);
+  const [showChosen, setShowChosenState] = useState(() => localStorage.getItem(SHOW_CHOSEN_KEY) === '1');
+  const setShowChosen = (on: boolean) => {
+    setShowChosenState(on);
+    localStorage.setItem(SHOW_CHOSEN_KEY, on ? '1' : '0');
+  };
+  /** Whether this read-through's ending has been counted (so Back and re-choosing doesn't count again). */
+  const finishCounted = useRef(false);
+  /** Progress updates run one after another so they don't overwrite each other. */
+  const progressQueue = useRef<Promise<unknown>>(Promise.resolve());
 
   const persist = useCallback(
     async (slot: string) => {
@@ -71,8 +86,12 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
       const b = await getBook(bookId);
       if (cancelled) return;
       setBook(b ?? null);
-      if (b) void logOpened(b); // reading log: started reading
+      if (b && !(isEpub(b) && b.parts?.length)) void logOpened(b); // reading log: started reading
       if (!b?.storyJson) return;
+      const prog = await getProgress(b.id);
+      if (cancelled) return;
+      setChosen(new Set(prog.chosen ?? []));
+      setFinishes(finishCount(prog));
       const engine = new StoryEngine(b.storyJson);
       setInfo(partyInfo(engine.globalTags, engine.variables));
       const s = makeSession(b.storyJson);
@@ -97,6 +116,7 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
           setNotice('Your saved place no longer fits this version of the book, so it starts from the beginning.');
         }
       }
+      finishCounted.current = restored && s.ended;
       try {
         if (!restored) s.start();
       } catch (e) {
@@ -145,26 +165,42 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
 
   const s = sessionRef.current;
 
-  const afterMove = async () => {
+  const afterMove = (chosenKey?: string) => {
     rerender();
-    await persist(slot);
-    const s = sessionRef.current;
-    if (s && book) await recordSeen(book.id, s.seenSections, s.engine.sections);
-    const ending = s?.ending;
-    if (ending && book) {
-      await recordEnding(book.id, ending);
-      void logFinished(book); // reading log: reaching an ending counts as having read it
-    }
+    const run = async () => {
+      await persist(slot);
+      const s = sessionRef.current;
+      if (!s || !book) return;
+      await recordSeen(book.id, s.seenSections, s.engine.sections);
+      if (chosenKey) {
+        const p = await recordChoice(book.id, chosenKey);
+        // Shown as "chosen before" from the next read-through on; this one is on the page already.
+        if (s.ended) setChosen(new Set(p.chosen));
+      }
+      const ending = s.ending;
+      if (ending) {
+        if (chosenKey && !finishCounted.current) {
+          finishCounted.current = true;
+          setFinishes(finishCount(await recordFinish(book.id)));
+        }
+        await recordEnding(book.id, ending);
+        void logFinished(book); // reading log: reaching an ending counts as having read it
+      }
+    };
+    const next = progressQueue.current.then(run, run);
+    progressQueue.current = next.catch(() => undefined);
+    return next;
   };
 
   const choose = (i: number) => {
+    const key = s?.choices.find((c) => c.index === i)?.key;
     try {
       s?.choose(i);
       setError(null);
     } catch (e) {
       setError(`The story hit an error: ${(e as Error).message}`);
     }
-    void afterMove();
+    void afterMove(key);
   };
 
   const undo = () => {
@@ -185,6 +221,9 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
       setError((e as Error).message);
     }
     setNotice(null);
+    finishCounted.current = false;
+    // Choices from the read-through that just ended now count as made before.
+    void getProgress(book!.id).then((p) => setChosen(new Set(p.chosen ?? [])));
     void afterMove();
   };
 
@@ -268,6 +307,7 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
       assetUrls={assetUrls}
       onChoose={choose}
       onRestart={restart}
+      chosenBefore={showChosen && finishes >= FINISHES_TO_UNLOCK ? chosen : undefined}
       choicesHeader={turnHeader}
       autoScroll={!paged}
     />
@@ -298,6 +338,20 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
             <ThemePicker />
             <InkFlowPicker />
             <LayoutPicker />
+            {finishes >= FINISHES_TO_UNLOCK ? (
+              <label className="setting-row check-row">
+                <input type="checkbox" checked={showChosen} onChange={(e) => setShowChosen(e.target.checked)} />
+                <span>
+                  Mark choices I've made before
+                  <small className="muted"> · read to the end {finishes} times</small>
+                </span>
+              </label>
+            ) : (
+              <p className="muted small">
+                Read to the end {FINISHES_TO_UNLOCK} times to be able to mark choices you've made before
+                {finishes > 0 ? ` (${finishes} so far).` : '.'}
+              </p>
+            )}
             <div className="setting-row">
               <span>Text size</span>
               <button className="btn" onClick={() => setTextSize(textSize - 10)} disabled={textSize <= 70} aria-label="Smaller text">A−</button>

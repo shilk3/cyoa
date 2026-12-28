@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Book, Folder, Progress } from '../book/types';
-import { listBooks, deleteBook, getProgress, getSave, getPosition, putBook, listGames, listFolders, putFolder, deleteFolder } from '../storage/db';
+import { listBooks, deleteBook, getProgress, finishCount, getSave, getPosition, putBook, listGames, listFolders, putFolder, deleteFolder } from '../storage/db';
 import type { OnlineGame } from '../book/types';
 import { isEpub } from '../book/types';
 import { playersFromStoryJson } from '../ink/multiplayer';
@@ -438,6 +438,8 @@ export function Library({ folderId }: { folderId?: string }) {
                 onExport={() => setExporting(e.book)}
                 onMove={() => setMoving(e.book)}
                 onLog={async () => {
+                  // An omnibus e-book has an entry per book inside it: show them in the log.
+                  if (e.book.parts?.length) return navigate('#/log');
                   const found = await entryForBook(e.book.id);
                   setLogging(
                     found
@@ -629,6 +631,7 @@ function BookCard({ entry, canLock, guarded, onToggleLock, onExport, onMove, onL
                   : 'In progress'
                 : 'Not started'}
           {progress.endings.length > 0 && ` · ${progress.endings.length} ending${progress.endings.length === 1 ? '' : 's'} found`}
+          {finishCount(progress) > 1 && ` · read ${finishCount(progress)} times`}
         </p>
         {players > 1 && <p className="players-badge small">{players} players · or play solo</p>}
         <div className="card-actions">
