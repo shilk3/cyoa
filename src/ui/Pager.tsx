@@ -14,8 +14,6 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
   const swipe = useRef(new SwipeTracker());
-  /** How far the page is being dragged sideways, so it follows the finger. */
-  const [drag, setDrag] = useState(0);
 
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -32,12 +30,26 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
   const colWidth = Math.max(1, (size.w - gap * (cols - 1)) / cols);
   const step = size.w + gap; // one screenful: `cols` columns plus the gap after them
 
-  // Count pages and turn to the newest choice whenever the text or the page size changes.
+  /** The choice count last turned to, and the page count then, to tell new text from a resize. */
+  const anchored = useRef<{ key: number; total: number } | null>(null);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  // Count pages whenever the text or the page size changes. New text (a choice was made) turns to
+  // the newest choice. A resize only keeps your place: on iPhone the screen height changes every
+  // time Safari's toolbar shows or hides, and jumping back then undid page turns.
   useLayoutEffect(() => {
     const el = content.current;
     if (!el || !size.w) return;
     const total = Math.max(1, Math.ceil((el.scrollWidth + gap) / step));
     setPages(total);
+    const prev = anchored.current;
+    anchored.current = { key: anchorKey, total };
+    if (prev && prev.key === anchorKey) {
+      const p = pageRef.current;
+      setPage(Math.min(total - 1, prev.total === total ? p : Math.floor((p / prev.total) * total)));
+      return;
+    }
     const picked = el.querySelectorAll('.picked');
     const last = picked[picked.length - 1] as HTMLElement | undefined;
     if (last) {
@@ -70,22 +82,14 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
           swipe.current.start(e.touches[0].clientX, e.touches[0].clientY);
         }}
         onTouchMove={(e) => {
-          const dx = swipe.current.move(e.touches[0].clientX, e.touches[0].clientY);
-          if (dx === null) return;
-          // Past the first or last page the page only gives a little, so you can feel the end.
-          const atEdge = (dx > 0 && page === 0) || (dx < 0 && page >= pages - 1);
-          setDrag(atEdge ? dx / 4 : dx);
+          swipe.current.move(e.touches[0].clientX, e.touches[0].clientY);
         }}
         onTouchEnd={(e) => {
           const t = e.changedTouches[0];
           const turn = swipe.current.end(t.clientX, t.clientY);
-          setDrag(0);
           if (turn) go(turn);
         }}
-        onTouchCancel={() => {
-          swipe.current.cancel();
-          setDrag(0);
-        }}
+        onTouchCancel={() => swipe.current.cancel()}
         onClick={(e) => {
           // Tap the left or right third of the page to turn it (not when tapping a choice or a link).
           if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
@@ -103,8 +107,7 @@ export function Pager({ children, anchorKey }: { children: ReactNode; anchorKey:
             height: `${size.h}px`,
             columnWidth: `${colWidth}px`,
             columnGap: `${gap}px`,
-            transform: `translateX(${-page * step + drag}px)`,
-            transition: drag ? 'none' : undefined,
+            transform: `translateX(${-page * step}px)`,
             ['--pager-h' as string]: `${size.h}px`,
           }}
         >
