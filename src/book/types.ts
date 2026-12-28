@@ -39,6 +39,17 @@ export interface Book {
   locked?: boolean;
   /** The library folder it's in on this device (none = the main library). Not exported. */
   folderId?: string;
+  /**
+   * E-books holding several books (omnibus editions): where each one starts, so the reading log
+   * can track them separately. Set on this device; not exported.
+   */
+  parts?: BookPart[];
+}
+
+export interface BookPart {
+  /** Where it starts: a table-of-contents link inside the EPUB. Identifies the part. */
+  href: string;
+  title: string;
 }
 
 /** A library folder on this device. Locked folders need Face ID; hidden ones only show after the hidden-folders password. */
@@ -88,6 +99,10 @@ export interface Progress {
   /** Story sections seen across all read-throughs, and how many the book has: "% read". */
   seen?: string[];
   total?: number;
+  /** How many times the story has been read to an ending. */
+  finishes?: number;
+  /** Choices made on any read-through (Choice.key), for marking them on later ones. */
+  chosen?: string[];
 }
 
 /** Reading position in a standard EPUB. */
@@ -132,6 +147,10 @@ export interface LogEntry {
   notes?: string;
   tags?: string[];
   bookId?: string;
+  /** One of several books inside the e-book `bookId` (its BookPart.href). */
+  part?: string;
+  /** The omnibus a part belongs to (its title), shown with the entry. */
+  collection?: string;
   created: string;
   updated: string; // ISO time; the newer copy wins when syncing
   deleted?: boolean;
