@@ -194,28 +194,9 @@ export function EpubReader({ book }: { book: Book }) {
           savePosition();
         });
 
-        // Swipe and tap-to-turn on touch screens. Links inside the book still work. Swipes are
-        // measured within the book's frame (which stays put), taps by where they are on screen.
-        const swipe = new SwipeTracker();
-        rendition.on('touchstart', (e: TouchEvent) => {
-          if (prefs.flow !== 'paginated' || e.touches.length > 1) return swipe.cancel();
-          swipe.start(e.touches[0].clientX, e.touches[0].clientY);
-        });
-        rendition.on('touchmove', (e: TouchEvent) => {
-          swipe.move(e.touches[0].clientX, e.touches[0].clientY);
-        });
-        rendition.on('touchend', (e: TouchEvent) => {
-          const turn = swipe.end(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
-          if (turn) void (turn > 0 ? rendition!.next() : rendition!.prev());
-        });
-        rendition.on('click', (e: MouseEvent) => {
-          if (prefs.flow !== 'paginated') return;
-          if ((e.target as Element | null)?.closest?.('a')) return;
-          const x = e.screenX - window.screenX;
-          const w = window.innerWidth;
-          if (x < w / 3) void rendition!.prev();
-          else if (x > (w * 2) / 3) void rendition!.next();
-        });
+        // Taps and swipes are caught by a layer over the page (see TouchLayer below): Safari
+        // doesn't pass touches inside the book's frame on to the app, because the frame runs
+        // with the book's scripts switched off.
         rendition.on('keyup', (e: KeyboardEvent) => onKey(e));
 
         await rendition.display(saved?.cfi || undefined);
@@ -331,6 +312,7 @@ export function EpubReader({ book }: { book: Book }) {
       ) : (
         <div className={`ebook-stage flow-${prefs.flow}`} style={{ ['--page-margin' as string]: `${MARGINS[layout.margins]}px`, ['--page-width' as string]: WIDTHS[layout.width] }}>
           <div className="ebook-host" ref={host} />
+          {prefs.flow === 'paginated' && <TouchLayer host={host} rendition={renditionRef} epub={epubRef} />}
         </div>
       )}
 
@@ -344,6 +326,71 @@ export function EpubReader({ book }: { book: Book }) {
         </span>
       </footer>
     </div>
+  );
+}
+
+/**
+ * Turns pages in page layout: tap the left or right third, or swipe sideways. It lies over the
+ * book, so taps on links are passed on to them by hand: the layer finds what's under the finger.
+ */
+function TouchLayer({ host, rendition, epub }: { host: React.RefObject<HTMLDivElement | null>; rendition: React.RefObject<Rendition | null>; epub: React.RefObject<EpubBook | null> }) {
+  const swipe = useRef(new SwipeTracker());
+  const swipedAt = useRef(0);
+
+  /** The link under a point on screen, if any, with the book page it's on. */
+  const linkAt = (x: number, y: number) => {
+    for (const frame of host.current?.querySelectorAll('iframe') ?? []) {
+      const r = frame.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      const doc = frame.contentDocument;
+      const a = doc?.elementFromPoint(x - r.left, y - r.top)?.closest('a[href]');
+      if (doc && a) return { a, doc };
+    }
+    return null;
+  };
+
+  const followLink = (a: Element, doc: Document) => {
+    const href = a.getAttribute('href') ?? '';
+    if (/^(https?|mailto):/i.test(href)) {
+      window.open(href, '_blank', 'noopener');
+      return;
+    }
+    const r = rendition.current;
+    const contents = (r?.getContents() as unknown as { document: Document; sectionIndex: number }[] | undefined)?.find((c) => c.document === doc);
+    const section = contents && (epub.current?.spine.get(contents.sectionIndex) as { href?: string } | undefined);
+    if (!r || !section?.href) return;
+    const target = new URL(href, `https://book.invalid/${section.href}`);
+    void r.display(decodeURIComponent(target.pathname.slice(1)) + target.hash);
+  };
+
+  return (
+    <div
+      className="ebook-touch"
+      onTouchStart={(e) => {
+        if (e.touches.length > 1) return swipe.current.cancel();
+        swipe.current.start(e.touches[0].clientX, e.touches[0].clientY);
+      }}
+      onTouchMove={(e) => {
+        swipe.current.move(e.touches[0].clientX, e.touches[0].clientY);
+      }}
+      onTouchEnd={(e) => {
+        const t = e.changedTouches[0];
+        const turn = swipe.current.end(t.clientX, t.clientY);
+        if (!turn) return;
+        swipedAt.current = Date.now();
+        void (turn > 0 ? rendition.current?.next() : rendition.current?.prev());
+      }}
+      onTouchCancel={() => swipe.current.cancel()}
+      onClick={(e) => {
+        if (Date.now() - swipedAt.current < 500) return; // the end of a swipe, not a tap
+        const link = linkAt(e.clientX, e.clientY);
+        if (link) return followLink(link.a, link.doc);
+        const r = e.currentTarget.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width;
+        if (x < 1 / 3) void rendition.current?.prev();
+        else if (x > 2 / 3) void rendition.current?.next();
+      }}
+    />
   );
 }
 
