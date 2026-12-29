@@ -439,6 +439,8 @@ export function Library({ folderId }: { folderId?: string }) {
                 onExport={() => setExporting(e.book)}
                 onMove={() => setMoving(e.book)}
                 onLog={async () => {
+                  // An omnibus e-book has an entry per book inside it: show them in the log.
+                  if (e.book.parts?.length) return navigate('#/log');
                   const found = await entryForBook(e.book.id);
                   setLogging(
                     found

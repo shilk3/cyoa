@@ -334,7 +334,9 @@ a { color: var(--accent); }
 /* E-book reader */
 .epub-reader { height: 100%; display: flex; flex-direction: column; }
 .epub-reader { position: relative; }
-.ebook-stage { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 12px 0 0; }
+.ebook-stage { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 12px 0 0; position: relative; }
+/* Catches taps and swipes over the book in page layout (Safari doesn't pass on touches inside the book's frame). */
+.ebook-touch { position: absolute; inset: 0; z-index: 1; touch-action: pinch-zoom; -webkit-tap-highlight-color: transparent; }
 /* Wide screens: keep a comfortable reading column; on phones the margin setting is the only margin. */
 @media (min-width: 761px) { .ebook-stage { padding: 12px var(--page-margin, 16px) 0; } }
 .ebook-host { width: 100%; max-width: var(--page-width, 960px); height: 100%; }
