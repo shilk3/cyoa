@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import ePub, { type Book as EpubBook, type Rendition, type NavItem } from 'epubjs';
-import type { Book } from '../book/types';
-import { getPosition, putPosition } from '../storage/db';
+import type { Book, BookPart } from '../book/types';
+import { getBook, getPosition, putBook, putPosition } from '../storage/db';
+import { dropWholeBookEntry, logOpened, logPartOpened } from '../tracker/log';
+import { PartsDialog } from './PartsDialog';
 import { LibraryButton } from './LibraryButton';
-import { ToolButton } from './icons';
+import { Icon, ToolButton } from './icons';
 import { DropPanel } from './DropPanel';
 import { ThemePicker } from './ThemePicker';
 import { onThemeChange } from './theme';
+import { SwipeTracker } from './swipe';
 import { MARGINS, SPACING, WIDTHS, useLayoutPrefs, type LayoutPrefs } from './layoutPrefs';
 import { LayoutPicker } from './LayoutPicker';
 
@@ -75,6 +78,62 @@ export function EpubReader({ book }: { book: Book }) {
   const [percent, setPercent] = useState<number | null>(null);
   const [chapter, setChapter] = useState('');
   const [error, setError] = useState<string | null>(null);
+  /** Omnibus e-books: the books inside it, for the reading log. */
+  const [parts, setParts] = useState<BookPart[]>(book.parts ?? []);
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  const [editingParts, setEditingParts] = useState(false);
+  /** Spine position of the page showing, so a change to the parts can log the current one. */
+  const spineIndex = useRef<number | null>(null);
+  const loggedPart = useRef<string | null>(null);
+
+  /** Logs the book being read when an omnibus moves into another of its books. */
+  const trackPart = (index: number) => {
+    spineIndex.current = index;
+    const epub = epubRef.current;
+    const list = partsRef.current;
+    if (!epub || !list.length) return;
+    // Contents links can be written relative to a different folder than the book's page list,
+    // so fall back to matching the end of the file path. Never let this get in the way of reading.
+    const spineItems = ((epub.spine as unknown as { spineItems?: { href: string; index: number }[] }).spineItems ?? []);
+    const startOf = (href: string) => {
+      const file = decodeURIComponent(href.split('#')[0]);
+      try {
+        const hit = (epub.spine.get(file) as { index?: number } | null)?.index;
+        if (hit !== undefined) return hit;
+      } catch {
+        /* fall through */
+      }
+      const found = spineItems.find((s) => {
+        const h = decodeURIComponent(s.href);
+        return h === file || h.endsWith('/' + file) || file.endsWith('/' + h);
+      });
+      return found ? found.index : Infinity;
+    };
+    const starts = list.map((p) => startOf(p.href));
+    let current = -1;
+    starts.forEach((start, i) => {
+      if (start <= index && (current < 0 || start >= starts[current])) current = i;
+    });
+    if (current < 0 || loggedPart.current === list[current].href) return;
+    loggedPart.current = list[current].href;
+    void logPartOpened(book, list[current], list[current - 1]);
+  };
+
+  const saveParts = async (next: BookPart[]) => {
+    setEditingParts(false);
+    const fresh = (await getBook(book.id)) ?? book;
+    await putBook({ ...fresh, parts: next.length ? next : undefined });
+    setParts(next);
+    partsRef.current = next;
+    loggedPart.current = null;
+    if (next.length) {
+      await dropWholeBookEntry(book.id);
+      if (spineIndex.current !== null) trackPart(spineIndex.current);
+    } else {
+      await logOpened(book);
+    }
+  };
 
   // (Re)create the rendition when the book or the layout mode changes.
   useEffect(() => {
@@ -122,28 +181,32 @@ export function EpubReader({ book }: { book: Book }) {
           if (lastCfi) void putPosition({ bookId: book.id, cfi: lastCfi, percent: lastPercent, updated: new Date().toISOString() });
         };
 
-        rendition.on('relocated', (loc: { start: { cfi: string; href: string }; atStart: boolean; atEnd: boolean }) => {
+        rendition.on('relocated', (loc: { start: { cfi: string; href: string; index: number }; atStart: boolean; atEnd: boolean }) => {
           setChapter(labelFor(loc.start.href));
+          try {
+            trackPart(loc.start.index);
+          } catch {
+            // The reading log must never stop the page turning.
+          }
           lastCfi = loc.start.cfi;
           if (epub!.locations.length()) lastPercent = epub!.locations.percentageFromCfi(loc.start.cfi);
           setPercent(lastPercent);
           savePosition();
         });
 
-        // Swipe and tap-to-turn on touch screens. Links inside the book still work.
-        let touchX = 0;
-        let touchY = 0;
+        // Swipe and tap-to-turn on touch screens. Links inside the book still work. Swipes are
+        // measured within the book's frame (which stays put), taps by where they are on screen.
+        const swipe = new SwipeTracker();
         rendition.on('touchstart', (e: TouchEvent) => {
-          touchX = e.changedTouches[0].screenX;
-          touchY = e.changedTouches[0].screenY;
+          if (prefs.flow !== 'paginated' || e.touches.length > 1) return swipe.cancel();
+          swipe.start(e.touches[0].clientX, e.touches[0].clientY);
+        });
+        rendition.on('touchmove', (e: TouchEvent) => {
+          swipe.move(e.touches[0].clientX, e.touches[0].clientY);
         });
         rendition.on('touchend', (e: TouchEvent) => {
-          if (prefs.flow !== 'paginated') return;
-          const dx = e.changedTouches[0].screenX - touchX;
-          const dy = e.changedTouches[0].screenY - touchY;
-          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
-            void (dx < 0 ? rendition!.next() : rendition!.prev());
-          }
+          const turn = swipe.end(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+          if (turn) void (turn > 0 ? rendition!.next() : rendition!.prev());
         });
         rendition.on('click', (e: MouseEvent) => {
           if (prefs.flow !== 'paginated') return;
@@ -225,6 +288,22 @@ export function EpubReader({ book }: { book: Book }) {
 
         {panel === 'toc' && (
           <DropPanel onClose={() => setPanel('none')}>
+            {toc.length > 0 && (
+              // Not part of the contents: a setting for the reading log, so it looks like one.
+              <button
+                className="toc-parts"
+                onClick={() => {
+                  setPanel('none');
+                  setEditingParts(true);
+                }}
+              >
+                <Icon name="log" />
+                <span>
+                  <strong>{parts.length ? `Tracked as ${parts.length} books` : 'Several books in this e-book?'}</strong>
+                  <small className="muted">{parts.length ? 'Change how the reading log splits this e-book' : 'Track each one separately in your reading log'}</small>
+                </span>
+              </button>
+            )}
             {toc.length === 0 ? <p className="muted">This book has no table of contents.</p> : <TocList items={toc} onGo={goTo} />}
           </DropPanel>
         )}
@@ -256,6 +335,8 @@ export function EpubReader({ book }: { book: Book }) {
       )}
 
       {/* Turn pages by swiping or tapping the left or right edge, like other e-readers. */}
+      {editingParts && <PartsDialog toc={toc} parts={parts} onSave={(p) => void saveParts(p)} onClose={() => setEditingParts(false)} />}
+
       <footer className="epub-footer">
         <span className="epub-where muted small">
           {chapter && <span className="epub-chapter">{chapter}</span>}

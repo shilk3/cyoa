@@ -86,7 +86,7 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
       const b = await getBook(bookId);
       if (cancelled) return;
       setBook(b ?? null);
-      if (b) void logOpened(b); // reading log: started reading
+      if (b && !(isEpub(b) && b.parts?.length)) void logOpened(b); // reading log: started reading
       if (!b?.storyJson) return;
       const prog = await getProgress(b.id);
       if (cancelled) return;
