@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { descendants } from '../book/folderTree';
-import type { Book, EpubPosition, Folder, LogEntry, OnlineGame, Progress, SaveGame } from '../book/types';
+import type { Book, EpubPosition, Folder, Highlight, LogEntry, OnlineGame, Progress, SaveGame } from '../book/types';
 
 interface CyoaDB extends DBSchema {
   books: { key: string; value: Book };
@@ -11,12 +11,13 @@ interface CyoaDB extends DBSchema {
   folders: { key: string; value: Folder };
   meta: { key: string; value: { key: string; value: unknown } };
   log: { key: string; value: LogEntry };
+  highlights: { key: string; value: Highlight; indexes: { byBook: string } };
 }
 
 let dbPromise: Promise<IDBPDatabase<CyoaDB>> | null = null;
 
 function db() {
-  dbPromise ??= openDB<CyoaDB>('cyoa-reader', 5, {
+  dbPromise ??= openDB<CyoaDB>('cyoa-reader', 6, {
     upgrade(d, oldVersion) {
       if (oldVersion < 1) {
         d.createObjectStore('books', { keyPath: 'id' });
@@ -31,6 +32,7 @@ function db() {
         d.createObjectStore('meta', { keyPath: 'key' });
       }
       if (oldVersion < 5) d.createObjectStore('log', { keyPath: 'id' });
+      if (oldVersion < 6) d.createObjectStore('highlights', { keyPath: 'id' }).createIndex('byBook', 'bookId');
     },
   });
   return dbPromise;
@@ -51,12 +53,13 @@ export async function putBook(book: Book): Promise<void> {
 
 export async function deleteBook(id: string): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['books', 'saves', 'progress', 'positions'], 'readwrite');
+  const tx = d.transaction(['books', 'saves', 'progress', 'positions', 'highlights'], 'readwrite');
   await tx.objectStore('books').delete(id);
   const saveKeys = await tx.objectStore('saves').index('byBook').getAllKeys(id);
   for (const k of saveKeys) await tx.objectStore('saves').delete(k);
   await tx.objectStore('progress').delete(id);
   await tx.objectStore('positions').delete(id);
+  for (const k of await tx.objectStore('highlights').index('byBook').getAllKeys(id)) await tx.objectStore('highlights').delete(k);
   await tx.done;
 }
 
@@ -120,6 +123,18 @@ export async function recordChoice(bookId: string, key: string): Promise<Progres
 /** Times read to the end, counting books finished before this was recorded by their endings found. */
 export function finishCount(p: Progress): number {
   return p.finishes ?? p.endings.length;
+}
+
+export async function listHighlights(bookId: string): Promise<Highlight[]> {
+  return (await db()).getAllFromIndex('highlights', 'byBook', bookId);
+}
+
+export async function putHighlight(h: Highlight): Promise<void> {
+  await (await db()).put('highlights', h);
+}
+
+export async function deleteHighlight(id: string): Promise<void> {
+  await (await db()).delete('highlights', id);
 }
 
 export async function getPosition(bookId: string): Promise<EpubPosition | undefined> {

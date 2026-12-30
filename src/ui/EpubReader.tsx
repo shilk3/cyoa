@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import ePub, { type Book as EpubBook, type Rendition, type NavItem } from 'epubjs';
-import type { Book, BookPart } from '../book/types';
-import { getBook, getPosition, putBook, putPosition } from '../storage/db';
+import ePub, { EpubCFI, type Book as EpubBook, type Rendition, type NavItem } from 'epubjs';
+import type { Book, BookPart, Highlight } from '../book/types';
+import { deleteHighlight, getBook, getPosition, listHighlights, putBook, putHighlight, putPosition } from '../storage/db';
+import { Modal } from './FolderDialogs';
 import { dropWholeBookEntry, logOpened, logPartOpened } from '../tracker/log';
 import { PartsDialog } from './PartsDialog';
 import { LibraryButton } from './LibraryButton';
@@ -70,7 +71,7 @@ export function EpubReader({ book }: { book: Book }) {
   const renditionRef = useRef<Rendition | null>(null);
   const epubRef = useRef<EpubBook | null>(null);
   const [toc, setToc] = useState<NavItem[]>([]);
-  const [panel, setPanel] = useState<'none' | 'toc' | 'settings'>('none');
+  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'notes'>('none');
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [layout] = useLayoutPrefs();
   const layoutRef = useRef(layout);
@@ -78,6 +79,103 @@ export function EpubReader({ book }: { book: Book }) {
   const [percent, setPercent] = useState<number | null>(null);
   const [chapter, setChapter] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const chapterRef = useRef('');
+  chapterRef.current = chapter;
+
+  // Highlights and notes. While selecting, the page-turning layer steps aside so text can be
+  // selected the same way in page and scroll layout.
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const highlightsRef = useRef(highlights);
+  highlightsRef.current = highlights;
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<{ cfi: string; text: string } | null>(null);
+  const [editingNote, setEditingNote] = useState<Highlight | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listHighlights(book.id).then((list) => {
+      if (cancelled) return;
+      setHighlights(list);
+      const r = renditionRef.current;
+      if (r) list.forEach((h) => markHighlight(r, h));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [book.id]);
+
+  // Safari doesn't report selection changes inside the book's frame, so look every so often.
+  useEffect(() => {
+    if (!selecting) return;
+    const timer = setInterval(() => {
+      for (const c of contentsOf(renditionRef.current)) {
+        const sel = c.document.getSelection();
+        const text = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().trim() : '';
+        if (!text) continue;
+        try {
+          const cfi = c.cfiFromRange(sel!.getRangeAt(0));
+          setPicked((p) => (p?.cfi === cfi ? p : { cfi, text }));
+        } catch {
+          /* a selection epub.js can't describe: ignore it */
+        }
+        return;
+      }
+    }, 300);
+    return () => clearInterval(timer);
+  }, [selecting]);
+
+  const stopSelecting = () => {
+    for (const c of contentsOf(renditionRef.current)) c.document.getSelection()?.removeAllRanges();
+    setPicked(null);
+    setSelecting(false);
+    // Selecting can nudge the page sideways in page layout; settle back onto the page.
+    const r = renditionRef.current;
+    const at = (r?.currentLocation() as unknown as { start?: { cfi: string } } | undefined)?.start?.cfi;
+    if (r && at && prefs.flow === 'paginated') void r.display(at);
+  };
+
+  const addHighlight = async (withNote: boolean) => {
+    if (!picked) return;
+    const now = new Date().toISOString();
+    const h: Highlight = { id: crypto.randomUUID(), bookId: book.id, cfi: picked.cfi, text: picked.text.slice(0, 4000), chapter: chapterRef.current || undefined, created: now, updated: now };
+    await putHighlight(h);
+    setHighlights((list) => [...list, h]);
+    if (renditionRef.current) markHighlight(renditionRef.current, h);
+    stopSelecting();
+    if (withNote) setEditingNote(h);
+  };
+
+  const saveNote = async (h: Highlight, note: string) => {
+    const next = { ...h, note: note.trim() || undefined, updated: new Date().toISOString() };
+    await putHighlight(next);
+    setHighlights((list) => list.map((x) => (x.id === h.id ? next : x)));
+    setEditingNote(null);
+  };
+
+  const removeHighlight = async (h: Highlight) => {
+    await deleteHighlight(h.id);
+    renditionRef.current?.annotations.remove(h.cfi, 'highlight');
+    setHighlights((list) => list.filter((x) => x.id !== h.id));
+    setEditingNote(null);
+  };
+
+  const sortedHighlights = [...highlights].sort((a, b) => {
+    try {
+      return new EpubCFI().compare(a.cfi, b.cfi);
+    } catch {
+      return a.created.localeCompare(b.created);
+    }
+  });
+
+  const copyNotes = async () => {
+    const text = [book.manifest.title, ...sortedHighlights.map((h) => [h.chapter && `[${h.chapter}]`, `“${h.text}”`, h.note && `Note: ${h.note}`].filter(Boolean).join('\n'))].join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      alert('Copied your highlights and notes.');
+    } catch {
+      alert("Couldn't copy on this device.");
+    }
+  };
   /** Omnibus e-books: the books inside it, for the reading log. */
   const [parts, setParts] = useState<BookPart[]>(book.parts ?? []);
   const partsRef = useRef(parts);
@@ -200,6 +298,7 @@ export function EpubReader({ book }: { book: Book }) {
         rendition.on('keyup', (e: KeyboardEvent) => onKey(e));
 
         await rendition.display(saved?.cfi || undefined);
+        highlightsRef.current.forEach((h) => markHighlight(rendition!, h));
 
         // Page counts need a pass over the whole book; do it after the first page shows.
         await epub.locations.generate(1600);
@@ -262,6 +361,7 @@ export function EpubReader({ book }: { book: Book }) {
           <LibraryButton />
           <h1 className="toolbar-title">{book.manifest.title}</h1>
           <div className="toolbar-actions">
+            <ToolButton icon="highlight" label="Highlight" active={selecting || panel === 'notes'} onClick={() => (selecting ? stopSelecting() : (setPanel('none'), setSelecting(true)))} />
             <ToolButton icon="contents" label="Contents" active={panel === 'toc'} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')} />
             <ToolButton icon="display" label="Display" active={panel === 'settings'} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')} />
           </div>
@@ -305,6 +405,46 @@ export function EpubReader({ book }: { book: Book }) {
             </div>
           </DropPanel>
         )}
+        {panel === 'notes' && (
+          <DropPanel onClose={() => setPanel('none')}>
+            <div className="row">
+              <button
+                className="btn primary"
+                onClick={() => {
+                  setPanel('none');
+                  setSelecting(true);
+                }}
+              >
+                <Icon name="highlight" /> Highlight text
+              </button>
+              {highlights.length > 0 && <button className="btn" onClick={() => void copyNotes()}>Copy all</button>}
+            </div>
+            {sortedHighlights.length === 0 ? (
+              <p className="muted">No highlights yet. Tap “Highlight text”, then press and hold on the words you want.</p>
+            ) : (
+              <ul className="hl-list">
+                {sortedHighlights.map((h) => (
+                  <li key={h.id}>
+                    <button
+                      className="hl-item"
+                      onClick={() => {
+                        void renditionRef.current?.display(h.cfi);
+                        setPanel('none');
+                      }}
+                    >
+                      {h.chapter && <span className="muted small">{h.chapter}</span>}
+                      <span className="hl-quote">“{h.text}”</span>
+                      {h.note && <span className="hl-note">{h.note}</span>}
+                    </button>
+                    <button className="btn small" onClick={() => setEditingNote(h)} aria-label={`${h.note ? 'Edit note' : 'Add note'} for “${h.text.slice(0, 40)}”`}>
+                      {h.note ? 'Edit note' : 'Add note'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </DropPanel>
+        )}
       </div>
 
       {error ? (
@@ -312,12 +452,34 @@ export function EpubReader({ book }: { book: Book }) {
       ) : (
         <div className={`ebook-stage flow-${prefs.flow}`} style={{ ['--page-margin' as string]: `${MARGINS[layout.margins]}px`, ['--page-width' as string]: WIDTHS[layout.width] }}>
           <div className="ebook-host" ref={host} />
-          {prefs.flow === 'paginated' && <TouchLayer host={host} rendition={renditionRef} epub={epubRef} />}
+          {prefs.flow === 'paginated' && !selecting && <TouchLayer host={host} rendition={renditionRef} epub={epubRef} />}
         </div>
       )}
 
       {/* Turn pages by swiping or tapping the left or right edge, like other e-readers. */}
       {editingParts && <PartsDialog toc={toc} parts={parts} onSave={(p) => void saveParts(p)} onClose={() => setEditingParts(false)} />}
+
+      {selecting && (
+        <div className="hl-bar" role="toolbar" aria-label="Highlight">
+          <p className="hl-hint small">{picked ? `“${picked.text.length > 90 ? picked.text.slice(0, 90) + '…' : picked.text}”` : 'Press and hold on the text, then drag to select it.'}</p>
+          <div className="hl-actions">
+            <button className="btn primary" disabled={!picked} onClick={() => void addHighlight(false)}>Highlight</button>
+            <button className="btn" disabled={!picked} onClick={() => void addHighlight(true)}>Add note</button>
+            <button
+              className="btn"
+              onClick={() => {
+                stopSelecting();
+                setPanel('notes');
+              }}
+            >
+              All{highlights.length ? ` (${highlights.length})` : ''}
+            </button>
+            <button className="btn ghost" onClick={stopSelecting}>Done</button>
+          </div>
+        </div>
+      )}
+
+      {editingNote && <NoteDialog highlight={editingNote} onSave={(n) => void saveNote(editingNote, n)} onDelete={() => void removeHighlight(editingNote)} onClose={() => setEditingNote(null)} />}
 
       <footer className="epub-footer">
         <span className="epub-where muted small">
@@ -326,6 +488,50 @@ export function EpubReader({ book }: { book: Book }) {
         </span>
       </footer>
     </div>
+  );
+}
+
+interface EpubContents {
+  document: Document;
+  sectionIndex: number;
+  cfiFromRange(range: Range): string;
+}
+
+function contentsOf(r: Rendition | null): EpubContents[] {
+  return (r?.getContents() as unknown as EpubContents[] | undefined) ?? [];
+}
+
+/** Draws a highlight on the book (epub.js keeps it in place as pages are laid out again). */
+function markHighlight(r: Rendition, h: Highlight) {
+  try {
+    r.annotations.remove(h.cfi, 'highlight');
+    r.annotations.highlight(h.cfi, { id: h.id }, undefined, 'pf-highlight', { fill: '#f2c94c', 'fill-opacity': '0.4', 'mix-blend-mode': 'normal' });
+  } catch {
+    /* a highlight that no longer fits the book: leave it in the list only */
+  }
+}
+
+function NoteDialog({ highlight, onSave, onDelete, onClose }: { highlight: Highlight; onSave: (note: string) => void; onDelete: () => void; onClose: () => void }) {
+  const [note, setNote] = useState(highlight.note ?? '');
+  return (
+    <Modal title="Note" onClose={onClose}>
+      <blockquote className="hl-quote-block">“{highlight.text}”</blockquote>
+      <label className="field">
+        <span>Your note</span>
+        <textarea rows={5} value={note} autoFocus onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <div className="row">
+        <button className="btn primary" onClick={() => onSave(note)}>Save</button>
+        <button
+          className="btn"
+          onClick={() => {
+            if (confirm('Remove this highlight and its note?')) onDelete();
+          }}
+        >
+          Remove highlight
+        </button>
+      </div>
+    </Modal>
   );
 }
 

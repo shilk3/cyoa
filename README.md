@@ -44,6 +44,7 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 
 **E-book reader** (standard `.epub` files)
 - Turn pages with a swipe or by tapping the left or right side of the page (arrow keys on a computer)
+- **Highlights and notes** (highlighter button): select text the same way in page and scroll layout, then Highlight or Add note. "All" lists them in book order with their chapter; tap one to go there, edit notes, or copy them all. Kept on this device with the book (deleting the book deletes them)
 - Dark mode works in every book, even ones that set their own text colours
 - Switch between page and scroll layout, and change the text size
 - Table of contents, chapter name and percentage read
