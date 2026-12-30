@@ -647,3 +647,15 @@ a { color: var(--accent); }
 .part-same { display: block; padding: 4px 0 4px 30px; }
 .log-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 10px; }
 .log-filters select { flex: 1 1 160px; min-width: 0; font: 0.95rem var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; }
+
+/* Highlights and notes (e-books) */
+.hl-bar { flex-shrink: 0; border-top: 1px solid var(--border); background: var(--surface); padding: 8px 12px; }
+.hl-hint { margin: 0 0 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hl-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.hl-actions .btn { padding: 6px 12px; }
+.hl-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.hl-list li { display: flex; gap: 8px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--border); }
+.hl-item { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: var(--fg); cursor: pointer; }
+.hl-quote { border-left: 3px solid #f2c94c; padding-left: 8px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.hl-note { font-size: 0.9em; color: var(--muted); white-space: pre-wrap; }
+.hl-quote-block { margin: 0 0 12px; border-left: 3px solid #f2c94c; padding-left: 10px; max-height: 30vh; overflow: auto; }

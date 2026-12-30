@@ -105,6 +105,20 @@ export interface Progress {
   chosen?: string[];
 }
 
+/** A highlighted passage in an e-book, with an optional note. Kept on this device. */
+export interface Highlight {
+  id: string;
+  bookId: string;
+  /** Where it is: an EPUB CFI range. */
+  cfi: string;
+  text: string;
+  note?: string;
+  /** The chapter it's in, for the list. */
+  chapter?: string;
+  created: string;
+  updated: string;
+}
+
 /** Reading position in a standard EPUB. */
 export interface EpubPosition {
   bookId: string;
