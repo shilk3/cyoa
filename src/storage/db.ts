@@ -40,7 +40,7 @@ function db() {
 
 export async function listBooks(): Promise<Book[]> {
   const books = await (await db()).getAll('books');
-  return books.sort((a, b) => b.manifest.modified.localeCompare(a.manifest.modified));
+  return books.sort((a, b) => (b.manifest.modified ?? '').localeCompare(a.manifest.modified ?? ''));
 }
 
 export async function getBook(id: string): Promise<Book | undefined> {
@@ -59,8 +59,13 @@ export async function deleteBook(id: string): Promise<void> {
   for (const k of saveKeys) await tx.objectStore('saves').delete(k);
   await tx.objectStore('progress').delete(id);
   await tx.objectStore('positions').delete(id);
-  for (const k of await tx.objectStore('highlights').index('byBook').getAllKeys(id)) await tx.objectStore('highlights').delete(k);
+  // Highlights become bare "deleted" markers (no text, title or note), so the deletion syncs too.
+  const now = new Date().toISOString();
+  for (const h of await tx.objectStore('highlights').index('byBook').getAll(id)) {
+    if (!h.deleted) await tx.objectStore('highlights').put({ id: h.id, bookId: h.bookId, cfi: '', text: '', created: h.created, updated: now, deleted: true });
+  }
   await tx.done;
+  window.dispatchEvent(new Event('pagefork:highlightschange'));
 }
 
 export async function getSave(bookId: string, slot: string): Promise<SaveGame | undefined> {
@@ -125,16 +130,15 @@ export function finishCount(p: Progress): number {
   return p.finishes ?? p.endings.length;
 }
 
-export async function listHighlights(bookId: string): Promise<Highlight[]> {
-  return (await db()).getAllFromIndex('highlights', 'byBook', bookId);
+/** Every highlight on this device, deleted ones (kept for syncing) included. */
+export async function listAllHighlights(): Promise<Highlight[]> {
+  return (await db()).getAll('highlights');
 }
 
-export async function putHighlight(h: Highlight): Promise<void> {
-  await (await db()).put('highlights', h);
-}
-
-export async function deleteHighlight(id: string): Promise<void> {
-  await (await db()).delete('highlights', id);
+export async function putHighlights(list: Highlight[]): Promise<void> {
+  const tx = (await db()).transaction('highlights', 'readwrite');
+  for (const h of list) await tx.store.put(h);
+  await tx.done;
 }
 
 export async function getPosition(bookId: string): Promise<EpubPosition | undefined> {

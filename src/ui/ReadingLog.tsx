@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LogEntry, ReadStatus } from '../book/types';
-import { deleteEntry, liveEntries, newEntry, onLogChange, privacyOf, privateBooks, saveEntries, STATUS_LABEL, toCsv, today } from '../tracker/log';
+import { completeness, deleteEntry, fillProgress, liveEntries, newEntry, onLogChange, privacyOf, privateBooks, saveEntries, STATUS_LABEL, toCsv, today } from '../tracker/log';
 import { clientId, disconnect, enableSync, isConnected, isSignedIn, setClientId, signIn } from '../tracker/onedrive';
 import { onSyncState, syncNow, syncState, type SyncState } from '../tracker/sync';
 import { isUnlocked, markUnlocked, onLockChange, verifyUser } from '../security/faceLock';
@@ -15,6 +15,8 @@ const ORDER: ReadStatus[] = ['reading', 'read', 'want', 'dnf'];
 type Filter = ReadStatus | 'all';
 /** Books in hidden folders (only ever shown while hidden folders are shown). */
 type HiddenFilter = 'with' | 'only' | 'without';
+type Sort = 'recent' | 'most' | 'least' | 'title' | 'author';
+const SORT_KEY = 'pagefork:log-sort';
 
 function formatDate(d?: string): string {
   if (!d) return '';
@@ -38,6 +40,11 @@ export function ReadingLog() {
   const [filter, setFilter] = useState<Filter>('all');
   const [author, setAuthor] = useState('');
   const [hiddenFilter, setHiddenFilter] = useState<HiddenFilter>('with');
+  const [sort, setSortState] = useState<Sort>(() => (localStorage.getItem(SORT_KEY) as Sort | null) ?? 'recent');
+  const setSort = (v: Sort) => {
+    setSortState(v);
+    localStorage.setItem(SORT_KEY, v);
+  };
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<LogEntry | null>(null);
   const [showSync, setShowSync] = useState(false);
@@ -77,6 +84,7 @@ export function ReadingLog() {
 
   useEffect(() => {
     void refresh();
+    void fillProgress(); // books read before progress was kept
     const offs = [onLogChange(() => void refresh()), onHiddenChange(() => void refresh()), onLockChange(() => void refresh()), onSyncState(() => setSync(syncState()))];
     if (isConnected()) void syncNow();
     return () => offs.forEach((off) => off());
@@ -101,7 +109,14 @@ export function ReadingLog() {
     .filter((e) => !author || e.author?.trim() === author)
     .filter((e) => !showHiddenFilter || hiddenFilter === 'with' || (hiddenFilter === 'only') === hiddenIds.has(e.id))
     .filter((e) => !q || [e.title, e.author, e.source, e.collection, e.notes, ...(e.tags ?? [])].some((v) => v?.toLowerCase().includes(q)))
-    .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || sortKey(b).localeCompare(sortKey(a)));
+    .sort((a, b) => {
+      const recent = ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || sortKey(b).localeCompare(sortKey(a));
+      if (sort === 'most') return completeness(b) - completeness(a) || recent;
+      if (sort === 'least') return completeness(a) - completeness(b) || recent;
+      if (sort === 'title') return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || recent;
+      if (sort === 'author') return (a.author ?? '\uffff').localeCompare(b.author ?? '\uffff', undefined, { sensitivity: 'base' }) || recent;
+      return recent;
+    });
 
   const sources = [...new Set((entries ?? []).map((e) => e.source).filter((s): s is string => !!s))].sort();
 
@@ -161,25 +176,30 @@ export function ReadingLog() {
               ))}
             </div>
             <input className="log-search" type="search" placeholder="Search titles, authors, notes…" aria-label="Search the reading log" value={query} onChange={(e) => setQuery(e.target.value)} />
-            {(authors.length > 1 || showHiddenFilter) && (
-              <div className="log-filters">
-                {authors.length > 1 && (
-                  <select aria-label="Author" value={authors.includes(author) ? author : ''} onChange={(e) => setAuthor(e.target.value)}>
-                    <option value="">All authors</option>
-                    {authors.map((a) => (
-                      <option key={a} value={a}>{a}</option>
-                    ))}
-                  </select>
-                )}
-                {showHiddenFilter && (
-                  <select aria-label="Hidden books" value={hiddenFilter} onChange={(e) => setHiddenFilter(e.target.value as HiddenFilter)}>
-                    <option value="with">Including hidden books</option>
-                    <option value="only">Only hidden books</option>
-                    <option value="without">Without hidden books</option>
-                  </select>
-                )}
-              </div>
-            )}
+            <div className="log-filters">
+              <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                <option value="recent">Sort: by status, newest first</option>
+                <option value="most">Sort: most complete</option>
+                <option value="least">Sort: least complete</option>
+                <option value="title">Sort: title</option>
+                <option value="author">Sort: author</option>
+              </select>
+              {authors.length > 1 && (
+                <select aria-label="Author" value={authors.includes(author) ? author : ''} onChange={(e) => setAuthor(e.target.value)}>
+                  <option value="">All authors</option>
+                  {authors.map((a) => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                </select>
+              )}
+              {showHiddenFilter && (
+                <select aria-label="Hidden books" value={hiddenFilter} onChange={(e) => setHiddenFilter(e.target.value as HiddenFilter)}>
+                  <option value="with">Including hidden books</option>
+                  <option value="only">Only hidden books</option>
+                  <option value="without">Without hidden books</option>
+                </select>
+              )}
+            </div>
             <ul className="log-list">
               {shown.map((e) => (
                 <li key={e.id}>
@@ -192,6 +212,7 @@ export function ReadingLog() {
                       <span className="muted small">
                         {[
                           STATUS_LABEL[e.status],
+                          e.progress !== undefined && e.status !== 'read' && e.status !== 'want' && `${e.progress}%`,
                           e.status === 'read' || e.status === 'dnf' ? formatDate(e.finished) : e.started && `since ${formatDate(e.started)}`,
                           e.source,
                           ...(e.tags ?? []),
@@ -201,6 +222,11 @@ export function ReadingLog() {
                       </span>
                     </span>
                     {e.rating ? <Stars value={e.rating} /> : null}
+                    {e.progress !== undefined && e.status !== 'read' && e.status !== 'want' && (
+                      <span className="log-progress" role="img" aria-label={`${e.progress}% complete`}>
+                        <span style={{ width: `${e.progress}%` }} />
+                      </span>
+                    )}
                   </button>
                 </li>
               ))}
@@ -328,6 +354,19 @@ export function EntryDialog({ entry, sources = [], isNew = !entry.title, onClose
             <label className="field">
               <span>{e.status === 'dnf' ? 'Stopped' : 'Finished'}</span>
               <input type="date" value={e.finished ?? ''} onChange={(ev) => up({ finished: ev.target.value || undefined })} />
+            </label>
+          )}
+          {(e.status === 'reading' || e.status === 'dnf') && (
+            <label className="field progress-field">
+              <span>Progress %</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={100}
+                value={e.progress ?? ''}
+                onChange={(ev) => up({ progress: ev.target.value === '' ? undefined : Math.max(0, Math.min(100, Math.round(Number(ev.target.value)))) })}
+              />
             </label>
           )}
         </div>

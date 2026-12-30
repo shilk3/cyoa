@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import ePub, { EpubCFI, type Book as EpubBook, type Rendition, type NavItem } from 'epubjs';
 import type { Book, BookPart, Highlight } from '../book/types';
-import { deleteHighlight, getBook, getPosition, listHighlights, putBook, putHighlight, putPosition } from '../storage/db';
+import { getBook, getPosition, putBook, putPosition } from '../storage/db';
+import { HIGHLIGHTS_REFRESH } from '../tracker/sync';
+import { highlightsFor, newHighlight, removeHighlight as removeStoredHighlight, saveHighlights } from '../tracker/highlights';
 import { Modal } from './FolderDialogs';
-import { dropWholeBookEntry, logOpened, logPartOpened } from '../tracker/log';
+import { dropWholeBookEntry, logOpened, logPartOpened, logProgress } from '../tracker/log';
 import { PartsDialog } from './PartsDialog';
 import { LibraryButton } from './LibraryButton';
 import { Icon, ToolButton } from './icons';
@@ -93,15 +95,22 @@ export function EpubReader({ book }: { book: Book }) {
 
   useEffect(() => {
     let cancelled = false;
-    void listHighlights(book.id).then((list) => {
-      if (cancelled) return;
-      setHighlights(list);
-      const r = renditionRef.current;
-      if (r) list.forEach((h) => markHighlight(r, h));
-    });
+    const load = () =>
+      void highlightsFor(book).then((list) => {
+        if (cancelled) return;
+        const r = renditionRef.current;
+        // Redraw: some may have been removed or added on another device.
+        if (r) highlightsRef.current.forEach((h) => r.annotations.remove(h.cfi, 'highlight'));
+        setHighlights(list);
+        if (r) list.forEach((h) => markHighlight(r, h));
+      });
+    load();
+    window.addEventListener(HIGHLIGHTS_REFRESH, load);
     return () => {
       cancelled = true;
+      window.removeEventListener(HIGHLIGHTS_REFRESH, load);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book.id]);
 
   // Safari doesn't report selection changes inside the book's frame, so look every so often.
@@ -136,9 +145,7 @@ export function EpubReader({ book }: { book: Book }) {
 
   const addHighlight = async (withNote: boolean) => {
     if (!picked) return;
-    const now = new Date().toISOString();
-    const h: Highlight = { id: crypto.randomUUID(), bookId: book.id, cfi: picked.cfi, text: picked.text.slice(0, 4000), chapter: chapterRef.current || undefined, created: now, updated: now };
-    await putHighlight(h);
+    const [h] = await saveHighlights([newHighlight(book, { cfi: picked.cfi, text: picked.text, chapter: chapterRef.current })]);
     setHighlights((list) => [...list, h]);
     if (renditionRef.current) markHighlight(renditionRef.current, h);
     stopSelecting();
@@ -146,14 +153,13 @@ export function EpubReader({ book }: { book: Book }) {
   };
 
   const saveNote = async (h: Highlight, note: string) => {
-    const next = { ...h, note: note.trim() || undefined, updated: new Date().toISOString() };
-    await putHighlight(next);
+    const [next] = await saveHighlights([{ ...h, note: note.trim() || undefined }]);
     setHighlights((list) => list.map((x) => (x.id === h.id ? next : x)));
     setEditingNote(null);
   };
 
   const removeHighlight = async (h: Highlight) => {
-    await deleteHighlight(h.id);
+    await removeStoredHighlight(h);
     renditionRef.current?.annotations.remove(h.cfi, 'highlight');
     setHighlights((list) => list.filter((x) => x.id !== h.id));
     setEditingNote(null);
@@ -186,11 +192,11 @@ export function EpubReader({ book }: { book: Book }) {
   const loggedPart = useRef<string | null>(null);
 
   /** Logs the book being read when an omnibus moves into another of its books. */
-  const trackPart = (index: number) => {
+  const trackPart = (index: number): number => {
     spineIndex.current = index;
     const epub = epubRef.current;
     const list = partsRef.current;
-    if (!epub || !list.length) return;
+    if (!epub || !list.length) return -1;
     // Contents links can be written relative to a different folder than the book's page list,
     // so fall back to matching the end of the file path. Never let this get in the way of reading.
     const spineItems = ((epub.spine as unknown as { spineItems?: { href: string; index: number }[] }).spineItems ?? []);
@@ -209,13 +215,52 @@ export function EpubReader({ book }: { book: Book }) {
       return found ? found.index : Infinity;
     };
     const starts = list.map((p) => startOf(p.href));
+    partSpineStarts.current = starts;
     let current = -1;
     starts.forEach((start, i) => {
       if (start <= index && (current < 0 || start >= starts[current])) current = i;
     });
-    if (current < 0 || loggedPart.current === list[current].href) return;
+    if (current < 0 || loggedPart.current === list[current].href) return current;
     loggedPart.current = list[current].href;
     void logPartOpened(book, list[current], list[current - 1]);
+    return current;
+  };
+
+  /** Spine positions where each book of an omnibus starts, and the same as shares of the whole. */
+  const partSpineStarts = useRef<number[]>([]);
+  const partShares = useRef<{ key: string; shares: number[] } | null>(null);
+
+  /** Reading log: how far through the book (or the current book of an omnibus) this page is. */
+  const reportProgress = (percent: number | null, part: number) => {
+    const epub = epubRef.current;
+    if (percent === null || !epub) return;
+    const list = partsRef.current;
+    if (!list.length) return void logProgress(book.id, percent * 100);
+    if (part < 0) return;
+    const total = epub.locations.length();
+    if (!total) return;
+    const key = `${total}:${partSpineStarts.current.join(',')}`;
+    if (partShares.current?.key !== key) {
+      // Where each book starts, as a share of the whole: the first page location in its part.
+      const spineOf: number[] = [];
+      for (let i = 0; i < total; i++) {
+        try {
+          spineOf.push(new EpubCFI(epub.locations.cfiFromLocation(i) as unknown as string).spinePos);
+        } catch {
+          spineOf.push(-1);
+        }
+      }
+      const shares = partSpineStarts.current.map((start) => {
+        const i = spineOf.findIndex((sp) => sp >= start);
+        return i < 0 ? 1 : i / total;
+      });
+      partShares.current = { key, shares };
+    }
+    const shares = partShares.current.shares;
+    const from = shares[part];
+    const to = shares.slice(part + 1).find((x) => x > from) ?? 1;
+    if (to <= from) return;
+    void logProgress(book.id, ((percent - from) / (to - from)) * 100, list[part].href);
   };
 
   const saveParts = async (next: BookPart[]) => {
@@ -275,21 +320,32 @@ export function EpubReader({ book }: { book: Book }) {
         // Until page counts are ready, keep showing (and saving) the last known percentage.
         let lastPercent = saved?.percent ?? null;
         let lastCfi = saved?.cfi ?? '';
+        let lastPart = -1;
         const savePosition = () => {
           if (lastCfi) void putPosition({ bookId: book.id, cfi: lastCfi, percent: lastPercent, updated: new Date().toISOString() });
         };
 
         rendition.on('relocated', (loc: { start: { cfi: string; href: string; index: number }; atStart: boolean; atEnd: boolean }) => {
           setChapter(labelFor(loc.start.href));
+          let part = -1;
           try {
-            trackPart(loc.start.index);
+            part = trackPart(loc.start.index);
           } catch {
             // The reading log must never stop the page turning.
           }
           lastCfi = loc.start.cfi;
-          if (epub!.locations.length()) lastPercent = epub!.locations.percentageFromCfi(loc.start.cfi);
+          const located = epub!.locations.length() > 0;
+          if (located) lastPercent = epub!.locations.percentageFromCfi(loc.start.cfi);
           setPercent(lastPercent);
           savePosition();
+          lastPart = part;
+          if (located) {
+            try {
+              reportProgress(lastPercent, part);
+            } catch {
+              /* as above */
+            }
+          }
         });
 
         // Taps and swipes are caught by a layer over the page (see TouchLayer below): Safari
@@ -307,6 +363,11 @@ export function EpubReader({ book }: { book: Book }) {
           lastPercent = epub.locations.percentageFromCfi(lastCfi);
           setPercent(lastPercent);
           savePosition();
+          try {
+            reportProgress(lastPercent, lastPart);
+          } catch {
+            /* the reading log must never get in the way of reading */
+          }
         }
       } catch (e) {
         if (!cancelled) setError(`Couldn't open this e-book: ${(e as Error).message}`);

@@ -4,7 +4,7 @@ import { ReaderSession } from '../ink/session';
 import { StoryEngine } from '../ink/engine';
 import { nameVars, newSeed, partyInfo, whoChooses, type PartyInfo } from '../ink/multiplayer';
 import { PartySetup, type PartyChoice } from './PartySetup';
-import { logFinished, logOpened } from '../tracker/log';
+import { logFinished, logOpened, logProgress } from '../tracker/log';
 import { finishCount, getBook, getProgress, getSave, listSaves, putSave, deleteSave, recordChoice, recordEnding, recordFinish, recordSeen } from '../storage/db';
 import { useAssetUrls } from './hooks';
 import { StoryView } from './StoryView';
@@ -171,7 +171,9 @@ export function Reader({ bookId, mode = 'solo' }: { bookId: string; mode?: 'solo
       await persist(slot);
       const s = sessionRef.current;
       if (!s || !book) return;
-      await recordSeen(book.id, s.seenSections, s.engine.sections);
+      const seen = await recordSeen(book.id, s.seenSections, s.engine.sections);
+      // Reading log: a story's progress is the share of its text you've read on any read-through.
+      if (seen.total) void logProgress(book.id, ((seen.seen?.length ?? 0) / seen.total) * 100);
       if (chosenKey) {
         const p = await recordChoice(book.id, chosenKey);
         // Shown as "chosen before" from the next read-through on; this one is on the page already.
