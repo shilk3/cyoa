@@ -659,3 +659,6 @@ a { color: var(--accent); }
 .hl-quote { border-left: 3px solid #f2c94c; padding-left: 8px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .hl-note { font-size: 0.9em; color: var(--muted); white-space: pre-wrap; }
 .hl-quote-block { margin: 0 0 12px; border-left: 3px solid #f2c94c; padding-left: 10px; max-height: 30vh; overflow: auto; }
+.log-progress { flex-shrink: 0; width: 44px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.log-progress > span { display: block; height: 100%; background: var(--accent); }
+.progress-field input { width: 6em; }

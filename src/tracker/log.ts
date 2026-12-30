@@ -92,6 +92,48 @@ export async function logFinished(book: Book): Promise<void> {
 }
 
 /**
+ * How far through a book (or one book of an omnibus) you are, 0–100. Saved to its log entry when
+ * the whole-number percentage changes, so it syncs and can be sorted on.
+ */
+export async function logProgress(bookId: string, percent: number, part?: string): Promise<void> {
+  if (!Number.isFinite(percent)) return;
+  const value = Math.max(0, Math.min(100, Math.round(percent)));
+  const e = await entryForBook(bookId, part);
+  if (!e || e.progress === value) return;
+  await saveEntries([{ ...e, progress: value }]);
+}
+
+/**
+ * Fills in progress for logged books read before progress was kept, from what this device knows
+ * (e-book positions, story sections seen). Never lowers a value set elsewhere.
+ */
+export async function fillProgress(): Promise<void> {
+  const { getBook, getPosition, getProgress } = await import('../storage/db');
+  const changes: LogEntry[] = [];
+  for (const e of await liveEntries()) {
+    if (!e.bookId || e.part || e.progress !== undefined) continue;
+    const book = await getBook(e.bookId);
+    if (!book) continue;
+    let pct: number | undefined;
+    if (book.kind === 'epub') {
+      const pos = await getPosition(book.id);
+      if (pos?.percent != null) pct = pos.percent * 100;
+    } else {
+      const p = await getProgress(book.id);
+      if (p.total) pct = ((p.seen?.length ?? 0) / p.total) * 100;
+    }
+    if (pct !== undefined) changes.push({ ...e, progress: Math.max(0, Math.min(100, Math.round(pct))) });
+  }
+  if (changes.length) await saveEntries(changes);
+}
+
+/** How complete an entry is, for sorting: read counts as 100, nothing known as 0. */
+export function completeness(e: LogEntry): number {
+  if (e.status === 'read') return 100;
+  return e.progress ?? 0;
+}
+
+/**
  * Reading one of the books inside an omnibus e-book: log it as being read. Reaching it from the
  * book just before it counts as having finished that one.
  */
@@ -144,7 +186,7 @@ export function mergeLogs(a: LogEntry[], b: LogEntry[]): LogEntry[] {
   return [...out.values()];
 }
 
-const CSV_COLUMNS = ['Title', 'Author', 'Source', 'Status', 'Started', 'Finished', 'Rating', 'Tags', 'Notes', 'Collection'] as const;
+const CSV_COLUMNS = ['Title', 'Author', 'Source', 'Status', 'Started', 'Finished', 'Rating', 'Tags', 'Notes', 'Collection', 'Progress %'] as const;
 
 function csvCell(v: string | number | undefined): string {
   const s = v === undefined ? '' : String(v);
@@ -158,7 +200,7 @@ export function toCsv(entries: LogEntry[]): string {
   const rows = entries
     .filter((e) => !e.deleted)
     .sort((x, y) => (y.finished ?? y.started ?? y.created).localeCompare(x.finished ?? x.started ?? x.created))
-    .map((e) => [e.title, e.author, e.source, STATUS_LABEL[e.status], e.started, e.finished, e.rating, e.tags?.join('; '), e.notes, e.collection].map(csvCell).join(','));
+    .map((e) => [e.title, e.author, e.source, STATUS_LABEL[e.status], e.started, e.finished, e.rating, e.tags?.join('; '), e.notes, e.collection, e.progress].map(csvCell).join(','));
   return '\ufeff' + [CSV_COLUMNS.join(','), ...rows].join('\r\n') + '\r\n';
 }
 
@@ -185,6 +227,7 @@ export function cleanEntry(raw: unknown): LogEntry | null {
     tags: Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === 'string').slice(0, 30).map((t) => t.slice(0, 50)) : undefined,
     bookId: str('bookId', 100),
     part: str('part', 1000),
+    progress: typeof r.progress === 'number' && r.progress >= 0 && r.progress <= 100 ? Math.round(r.progress) : undefined,
     collection: str('collection'),
     created: str('created', 40) ?? (r.updated as string),
     updated: (r.updated as string).slice(0, 40),

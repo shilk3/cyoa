@@ -89,6 +89,46 @@ describe('OneDrive sync', () => {
     expect((await listLog()).find((e) => e.id === mine.id)?.deleted).toBe(true);
   });
 
+  it('syncs highlights and notes, matching books by title and author, keeping private ones here', async () => {
+    const { saveHighlights, newHighlight, highlightsFor, removeHighlight, parseHighlights } = await import('../tracker/highlights');
+    const { HIGHLIGHTS_FILE, HIGHLIGHTS_MD } = await import('../tracker/sync');
+    localStorage.setItem('pagefork:onedrive-connected', '1');
+    localStorage.setItem('pagefork:onedrive-tokens', JSON.stringify({ access: 'token-1', expires: Date.now() + 3_600_000 }));
+    const novel = { id: 'novel-here', kind: 'epub', manifest: { id: 'novel-here', title: 'Salt  Winds', author: 'Jo Quill', modified: '2026' } } as never;
+    const secret = { id: 'hb', manifest: { id: 'hb', title: 'Hidden Book', author: '' } } as never;
+    await putBook({ ...(novel as object), storyJson: null, source: null, cover: null, assets: [] } as never);
+    const [mine] = await saveHighlights([{ ...newHighlight(novel, { cfi: 'epubcfi(/6/4!/4/2,/1:0,/1:5)', text: 'The tide', chapter: 'One' }), note: 'Lovely' }]);
+    await saveHighlights([newHighlight(secret, { cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:3)', text: 'Private words' })]);
+    // Made on another device, where the same book has a different id (and spacing in its title).
+    const theirs = { ...newHighlight({ manifest: { title: 'Salt Winds', author: 'Jo Quill' } } as never, { cfi: 'epubcfi(/6/6!/4/2,/1:0,/1:4)', text: 'Gulls' }), bookId: 'novel-ipad', updated: '2030-01-01T00:00:00Z' };
+    const files: Record<string, string> = { [HIGHLIGHTS_FILE]: JSON.stringify({ app: 'Pagefork', version: 1, highlights: [theirs] }) };
+    fakeDrive(files);
+    await syncNow();
+    expect(syncState()).toEqual({ kind: 'ok', at: expect.any(String) });
+    const up = parseHighlights(files[HIGHLIGHTS_FILE]).map((h) => h.text).sort();
+    expect(up).toEqual(['Gulls', 'The tide']);
+    expect(files[HIGHLIGHTS_MD]).toContain('## Salt  Winds — Jo Quill');
+    expect(files[HIGHLIGHTS_MD]).toContain('Lovely');
+    expect(files[HIGHLIGHTS_MD]).not.toContain('Private words');
+    expect((await highlightsFor(novel)).map((h) => h.text).sort()).toEqual(['Gulls', 'The tide']);
+    await removeHighlight(mine);
+    await syncNow();
+    expect(parseHighlights(files[HIGHLIGHTS_FILE]).find((h) => h.id === mine.id)?.deleted).toBe(true);
+    expect(files[HIGHLIGHTS_MD]).not.toContain('The tide');
+  });
+
+  it('keeps reading progress on entries and sorts by how complete they are', async () => {
+    const { completeness, logProgress, entryForBook } = await import('../tracker/log');
+    const e = newEntry({ title: 'Half way', bookId: 'b-prog', status: 'reading' });
+    await saveEntries([e]);
+    await logProgress('b-prog', 49.6);
+    expect((await entryForBook('b-prog'))?.progress).toBe(50);
+    expect(cleanEntry({ ...e, progress: 140 })?.progress).toBeUndefined();
+    expect(toCsv([{ ...e, progress: 50 }])).toContain(',50');
+    const list = [{ ...e, progress: 20 }, { ...e, status: 'read' as const }, { ...e, progress: undefined }];
+    expect(list.map(completeness)).toEqual([20, 100, 0]);
+  });
+
   it('asks to sign in again when the token has expired', async () => {
     localStorage.setItem('pagefork:onedrive-connected', '1');
     localStorage.setItem('pagefork:onedrive-tokens', JSON.stringify({ access: 'old', expires: 0 }));

@@ -3,13 +3,19 @@
  * when asked. Each sync reads the file in OneDrive, merges it with this device's log (newest copy
  * of each entry wins), stores the result here and writes it back, along with a spreadsheet copy.
  */
+import { listAllHighlights, listBooks, putHighlights } from '../storage/db';
 import { listLog } from '../storage/db';
+import { bookKey, mergeHighlights, onLocalHighlightChange, parseHighlights, toMarkdown } from './highlights';
 import { cleanEntry, mergeLogs, onLocalLogChange, privacyOf, privateBooks, storeSynced, toCsv } from './log';
 import { isConnected, OneDriveError, readFile, writeFile } from './onedrive';
 import type { LogEntry } from '../book/types';
 
 export const LOG_FILE = 'reading-log.json';
 export const CSV_FILE = 'reading-log.csv';
+export const HIGHLIGHTS_FILE = 'highlights.json';
+export const HIGHLIGHTS_MD = 'highlights.md';
+/** Tells open books that highlights arrived from another device. */
+export const HIGHLIGHTS_REFRESH = 'pagefork:highlightsrefresh';
 
 export type SyncState =
   | { kind: 'off' }
@@ -72,10 +78,34 @@ async function syncOnce(): Promise<void> {
       await writeFile(LOG_FILE, text, 'application/json');
       await writeFile(CSV_FILE, toCsv(outgoing), 'text/csv');
     }
+    await syncHighlights(priv);
     set({ kind: 'ok', at: new Date().toISOString() });
   } catch (e) {
     if (e instanceof OneDriveError && e.needsSignIn) set({ kind: 'signin', message: e.message });
     else set({ kind: 'error', message: navigator.onLine === false ? 'Offline: will sync when you are back online.' : (e as Error).message });
+  }
+}
+
+/** Highlights and notes: the same merge, in their own file, keeping private books' highlights here. */
+async function syncHighlights(priv: Map<string, unknown>): Promise<void> {
+  const remoteText = await readFile(HIGHLIGHTS_FILE);
+  const local = await listAllHighlights();
+  const merged = mergeHighlights(local, parseHighlights(remoteText));
+  const localById = new Map(local.map((h) => [h.id, h]));
+  const incoming = merged.filter((h) => localById.get(h.id)?.updated !== h.updated);
+  if (incoming.length) {
+    await putHighlights(incoming);
+    window.dispatchEvent(new Event(HIGHLIGHTS_REFRESH));
+  }
+  const books = await listBooks();
+  const privateKeys = new Set(books.filter((b) => priv.has(b.id)).map(bookKey));
+  const outgoing = merged
+    .filter((h) => !priv.has(h.bookId) && !(h.bookKey && privateKeys.has(h.bookKey)))
+    .sort((a, b) => a.created.localeCompare(b.created));
+  const text = JSON.stringify({ app: 'Pagefork', version: 1, highlights: outgoing }, null, 1);
+  if (text !== remoteText) {
+    await writeFile(HIGHLIGHTS_FILE, text, 'application/json');
+    await writeFile(HIGHLIGHTS_MD, toMarkdown(outgoing), 'text/markdown');
   }
 }
 
@@ -103,11 +133,13 @@ let started = false;
 export function startSync(): void {
   if (started) return;
   started = true;
-  onLocalLogChange(() => {
+  const soon = () => {
     if (!isConnected() || state.kind === 'signin') return;
     clearTimeout(timer);
     timer = setTimeout(() => void syncNow(), 3000);
-  });
+  };
+  onLocalLogChange(soon);
+  onLocalHighlightChange(soon);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && isConnected() && state.kind !== 'signin') void syncNow();
   });

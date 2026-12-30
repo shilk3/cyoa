@@ -18,6 +18,7 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 - **Face ID lock** for individual books: a locked book's cover and title are hidden, and it needs Face ID (or Touch ID, or the device passcode) to open, edit, export or delete. Books re-lock whenever the app goes to the background. This is a privacy lock, not encryption, so a lost passkey can never cost you a book: use *Set up Face ID again* on the lock screen.
 
 **Reading log** (the list button in the library)
+- **Progress**: e-books show how far through you are (each book separately in an omnibus); story books show how much of all their text you've read across every read-through, so it keeps rising as you try new paths. For books read elsewhere, type it in. Sort by most or least complete, title or author
 - A private record of what you've read: status (Reading, Read, Want to read, Didn't finish), dates, star rating, where it's from (e.g. Smashwords), tags and notes. Filter, search, and download it as a spreadsheet.
 - Books you open in Pagefork are added automatically as Reading; reaching an ending of a choose-your-own-adventure book marks it Read. Add anything read elsewhere by hand, or use "Reading log…" in a book's ⋯ menu.
 - Filter by status, by author, and (while hidden folders are shown) to only or without hidden books; search titles, authors and notes
@@ -44,7 +45,7 @@ Everything runs in the browser. Books are stored on your device in IndexedDB, an
 
 **E-book reader** (standard `.epub` files)
 - Turn pages with a swipe or by tapping the left or right side of the page (arrow keys on a computer)
-- **Highlights and notes** (highlighter button): select text the same way in page and scroll layout, then Highlight or Add note. "All" lists them in book order with their chapter; tap one to go there, edit notes, or copy them all. Kept on this device with the book (deleting the book deletes them)
+- **Highlights and notes** (highlighter button): select text the same way in page and scroll layout, then Highlight or Add note. "All" lists them in book order with their chapter; tap one to go there, edit notes, or copy them all. Synced to OneDrive with the reading log (as `highlights.json`, plus `highlights.md` to read), and matched to the same book on your other devices by title and author. Deleting the book deletes them everywhere; highlights in private books stay on the device
 - Dark mode works in every book, even ones that set their own text colours
 - Switch between page and scroll layout, and change the text size
 - Table of contents, chapter name and percentage read

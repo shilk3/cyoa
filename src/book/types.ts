@@ -115,8 +115,16 @@ export interface Highlight {
   note?: string;
   /** The chapter it's in, for the list. */
   chapter?: string;
+  /**
+   * The same book on every device (book ids differ per device): its title and author, tidied.
+   * Highlights synced from another device find their book by this.
+   */
+  bookKey?: string;
+  bookTitle?: string;
+  bookAuthor?: string;
   created: string;
-  updated: string;
+  updated: string; // ISO time; the newer copy wins when syncing
+  deleted?: boolean;
 }
 
 /** Reading position in a standard EPUB. */
@@ -161,6 +169,8 @@ export interface LogEntry {
   notes?: string;
   tags?: string[];
   bookId?: string;
+  /** How far through, 0–100: kept up to date for books read in Pagefork, or set by hand. */
+  progress?: number;
   /** One of several books inside the e-book `bookId` (its BookPart.href). */
   part?: string;
   /** The omnibus a part belongs to (its title), shown with the entry. */
